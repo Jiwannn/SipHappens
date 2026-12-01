@@ -513,8 +513,14 @@ include 'includes/header.php';
 
         <?php if (empty($cart)): ?>
 
-            <p>Your cart is empty.</p>
-            <a href="menu.php" class="btn-primary">Browse Menu</a>
+            <!-- Cleaned up empty cart state -->
+            <div class="empty-cart" style="text-align: center; padding: 50px 20px; background: var(--card-bg); border: 1px solid var(--border); margin-top: 20px;">
+                <i class="fas fa-shopping-cart" style="font-size: 4rem; color: var(--text-muted); opacity: 0.3; margin-bottom: 20px; display: block;"></i>
+                <p style="font-size: 1.2rem; margin-bottom: 30px; color: var(--text-muted);">Your cart is currently empty.</p>
+                <a href="menu.php" class="btn-primary" style="display: inline-block; width: auto; padding: 15px 40px;">
+                    <i class="fas fa-mug-hot"></i> Browse Menu
+                </a>
+            </div>
 
         <?php else: ?>
 

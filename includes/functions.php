@@ -29,34 +29,61 @@ function getCurrentUser() {
     return $user;
 }
 
-// Generate or retrieve a CSRF token
+/* ============ ADMIN HELPERS ============ */
+
+function isAdmin() {
+    if (!isLoggedIn()) return false;
+
+    if (isset($_SESSION['is_admin'])) {
+        return (bool)$_SESSION['is_admin'];
+    }
+
+    $conn = getConnection();
+    $stmt = $conn->prepare("SELECT role FROM users WHERE user_id = ?");
+    $stmt->bind_param("i", $_SESSION['user_id']);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    $conn->close();
+
+    $_SESSION['is_admin'] = ($row && $row['role'] === 'admin');
+    return $_SESSION['is_admin'];
+}
+
+function requireAdmin() {
+    requireLogin();
+
+    if (!isAdmin()) {
+        header('Location: ../index.php');
+        exit();
+    }
+}
+
+/* ============ CSRF ============ */
+
 function csrfToken() {
     if (empty($_SESSION['csrf_token'])) {
         $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     }
-
     return $_SESSION['csrf_token'];
 }
 
-// Generate a hidden CSRF input field for forms
 function csrfField() {
     return '<input type="hidden" name="csrf_token" value="' .
-        htmlspecialchars(csrfToken(), ENT_QUOTES, 'UTF-8') .
-        '">';
+        htmlspecialchars(csrfToken(), ENT_QUOTES, 'UTF-8') . '">';
 }
 
-// Verify the submitted CSRF token
 function verifyCsrfToken($token = null) {
     if ($token === null) {
         $token = $_POST['csrf_token'] ?? '';
     }
-
     if (!is_string($token) || empty($_SESSION['csrf_token'])) {
         return false;
     }
-
     return hash_equals($_SESSION['csrf_token'], $token);
 }
+
+/* ============ GENERAL ============ */
 
 function sanitize($data) {
     return htmlspecialchars(trim($data), ENT_QUOTES, 'UTF-8');
@@ -67,34 +94,28 @@ function formatPrice($price) {
 }
 
 function generateOrderNumber() {
-    return 'ORD-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -5));
+    return 'ORD-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
 }
 
 function getCartCount() {
     if (!isset($_SESSION['cart'])) return 0;
-
     return array_sum(array_column($_SESSION['cart'], 'quantity'));
 }
 
 function getUnreadMessagesCount($userId) {
     $conn = getConnection();
-
     $stmt = $conn->prepare("SELECT COUNT(*) as count FROM messages WHERE receiver_id = ? AND is_read = 0");
     $stmt->bind_param("i", $userId);
     $stmt->execute();
-
     $result = $stmt->get_result();
     $count = $result->fetch_assoc()['count'];
-
     $stmt->close();
     $conn->close();
-
     return $count;
 }
 
 function getStarRating($rating) {
     $html = '<div class="star-rating">';
-
     for ($i = 1; $i <= 5; $i++) {
         if ($i <= round($rating)) {
             $html .= '<i class="fas fa-star filled"></i>';
@@ -102,20 +123,82 @@ function getStarRating($rating) {
             $html .= '<i class="far fa-star"></i>';
         }
     }
-
     $html .= '</div>';
-
     return $html;
 }
 
-// Path to the assets folder
 function getProductImage($imageName) {
     $path = 'assets/' . $imageName;
-
     if (file_exists(__DIR__ . '/../' . $path)) {
         return $path;
     }
-
     return 'https://via.placeholder.com/300x300?text=Coffee';
+}
+
+/**
+ * Fetch order updates that the customer hasn't seen yet.
+ */
+function getRecentOrderUpdates($userId) {
+    $conn = getConnection();
+    $updates = [];
+    
+    $stmt = $conn->prepare("
+        SELECT order_id, order_number, status, created_at 
+        FROM orders 
+        WHERE user_id = ? 
+        AND status IN ('processing', 'delivered') 
+        AND customer_viewed = 0
+        ORDER BY created_at DESC LIMIT 4
+    ");
+    $stmt->bind_param("i", $userId);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    
+    while ($row = $result->fetch_assoc()) {
+        $updates[] = $row;
+    }
+    $stmt->close();
+    $conn->close();
+    
+    return $updates;
+}
+
+/**
+ * Mark all unseen order notifications as viewed.
+ */
+function markOrderNotificationsAsRead($userId) {
+    $conn = getConnection();
+    $stmt = $conn->prepare("
+        UPDATE orders 
+        SET customer_viewed = 1 
+        WHERE user_id = ? AND customer_viewed = 0
+    ");
+    $stmt->bind_param("i", $userId);
+    $stmt->execute();
+    $stmt->close();
+    $conn->close();
+}
+
+/**
+ * Write technical error to logs/error.log
+ */
+function logError($message, $context = '') {
+    $logFile = __DIR__ . '/../logs/error.log';
+    $dir = dirname($logFile);
+
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0755, true);
+    }
+
+    $timestamp = date('Y-m-d H:i:s');
+    $entry = "[{$timestamp}] {$message}";
+
+    if ($context !== '') {
+        $entry .= " | Context: {$context}";
+    }
+
+    $entry .= PHP_EOL;
+
+    @error_log($entry, 3, $logFile);
 }
 ?>

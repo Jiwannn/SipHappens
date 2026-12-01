@@ -1,4 +1,3 @@
-
 <?php
 require_once 'includes/functions.php';
 requireLogin();
@@ -17,6 +16,8 @@ $selectedUserId = filter_var(
 if ($selectedUserId === false || $selectedUserId < 0) {
     $selectedUserId = 0;
 }
+
+$searchQuery = trim($_GET['search'] ?? '');
 
 $message = '';
 $error = '';
@@ -100,19 +101,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_message'])) {
     }
 }
 
-// Fetch all other users
-$stmt = $conn->prepare("
-    SELECT user_id, first_name, last_name, profile_image
-    FROM users
-    WHERE user_id != ?
-    ORDER BY first_name
-");
-
-$stmt->bind_param("i", $currentUserId);
-$stmt->execute();
-
-$users = $stmt->get_result();
-$stmt->close();
+// Fetch Users (Search vs Recent Chats)
+if (!empty($searchQuery)) {
+    // Search for any user
+    $stmt = $conn->prepare("
+        SELECT user_id, first_name, last_name, profile_image 
+        FROM users 
+        WHERE user_id != ? AND (first_name LIKE ? OR last_name LIKE ?)
+        ORDER BY first_name ASC LIMIT 20
+    ");
+    $likeSearch = "%{$searchQuery}%";
+    $stmt->bind_param("iss", $currentUserId, $likeSearch, $likeSearch);
+    $stmt->execute();
+    $users = $stmt->get_result();
+    $stmt->close();
+} else {
+    // By default, only show users you have chatted with
+    $stmt = $conn->prepare("
+        SELECT DISTINCT u.user_id, u.first_name, u.last_name, u.profile_image
+        FROM users u
+        JOIN messages m ON (u.user_id = m.sender_id OR u.user_id = m.receiver_id)
+        WHERE u.user_id != ? 
+        AND (m.sender_id = ? OR m.receiver_id = ?)
+        ORDER BY u.first_name ASC
+    ");
+    $stmt->bind_param("iii", $currentUserId, $currentUserId, $currentUserId);
+    $stmt->execute();
+    $users = $stmt->get_result();
+    $stmt->close();
+}
 
 // Fetch selected conversation
 $messages = null;
@@ -197,10 +214,27 @@ include 'includes/header.php';
     <div class="messages-layout">
 
         <div class="users-list">
-            <h3>Select a user</h3>
+            
+            <!-- New Search Bar -->
+            <form method="GET" action="messages.php" style="margin-bottom: 20px; position: relative;">
+                <input 
+                    type="text" 
+                    name="search" 
+                    placeholder="Search people..." 
+                    value="<?= sanitize($searchQuery) ?>"
+                    style="width: 100%; padding: 10px 35px 10px 15px; background: var(--dark-bg); border: 1px solid var(--border); color: var(--text-main); border-radius: 20px;"
+                >
+                <button type="submit" style="position: absolute; right: 10px; top: 10px; background: none; border: none; color: var(--text-muted); cursor: pointer;">
+                    <i class="fas fa-search"></i>
+                </button>
+            </form>
+
+            <h3><?= !empty($searchQuery) ? 'Search Results' : 'Your Chats' ?></h3>
 
             <?php if ($users->num_rows === 0): ?>
-                <p class="no-data">No other users yet.</p>
+                <p style="color: var(--text-muted); font-size: 0.9rem; text-align: center; margin-top: 20px;">
+                    <?= !empty($searchQuery) ? 'No users found.' : 'No chats yet. Use the search bar to find someone!' ?>
+                </p>
             <?php else: ?>
 
                 <?php while ($user = $users->fetch_assoc()): ?>
