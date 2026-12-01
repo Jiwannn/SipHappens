@@ -1,63 +1,89 @@
 # SipHappens Coffee — IM101 Database Triggers Project
 
-A web-based coffee ordering system built with **PHP + MySQL (XAMPP)** that demonstrates the practical implementation of database triggers through real-world operations.
+A web-based coffee ordering system built with **PHP and MySQL (XAMPP)** that demonstrates the practical implementation of database triggers through real-world operations.
 
----
+## Project Overview
 
-## 📋 Project Overview
+SipHappens is a coffee shop ordering system featuring:
 
-SipHappens is a full-stack coffee shop ordering system with:
 - User registration and authentication
 - Product browsing with reviews and ratings
-- Drink customization (toppings)
+- Drink customization with toppings
 - Shopping cart with sliding sidebar
 - Checkout with GCash QR code and Cash on Delivery
-- User profiles with image upload
+- User profiles with image uploads
 - User-to-user messaging
 
-The primary goal of this project is to demonstrate **three database triggers** that execute automatically in response to `INSERT`, `UPDATE`, and `DELETE` operations.
+The primary goal of this project is to demonstrate database triggers that automatically execute in response to database operations such as `INSERT`, `UPDATE`, and `DELETE`.
 
----
-
-## 🛠️ Technologies Used
+## Technologies Used
 
 | Layer | Technology |
-|-------|-----------|
-| Frontend | HTML5, CSS3, JavaScript (vanilla) |
+|---|---|
+| Frontend | HTML5, CSS3, JavaScript |
 | Backend | PHP 8+ |
-| Database | MySQL / MariaDB (via XAMPP) |
+| Database | MySQL / MariaDB |
+| Local Server | XAMPP |
 | Icons | Font Awesome 6 |
 | Fonts | Google Fonts (Poppins) |
 
----
-
-## 🚀 Setup Instructions
+## Setup Instructions
 
 ### Prerequisites
-- **XAMPP** (or WAMP/MAMP) installed on your computer
-- A web browser (Chrome, Firefox, Edge)
 
-### Step 1: Start XAMPP Services
-1. Open **XAMPP Control Panel**
-2. Click **Start** next to **Apache**
-3. Click **Start** next to **MySQL**
+- XAMPP installed
+- Web browser (Chrome, Firefox, or Edge)
 
-### Step 2: Place project in htdocs
-Copy the entire `IM101_Alngog_Jarnel_DatabaseTriggers` folder into:
+### Step 1: Start XAMPP
+
+1. Open the XAMPP Control Panel.
+2. Start Apache.
+3. Start MySQL.
+
+### Step 2: Place the Project in htdocs
+
+1. Copy the entire project folder into your XAMPP `htdocs` directory.
+2. Make sure the project folder contains the PHP files, `database.sql`, and the necessary assets.
+
+Example location:
+
+`C:\xampp\htdocs\SipHappens`
 
 ### Step 3: Import the Database
-1. Open your browser and go to: `http://localhost/phpmyadmin`
-2. Click the **Import** tab at the top
-3. Click **Choose File** and select `database.sql` from the project folder
-4. Click **Go** at the bottom
-5. You should see: *"Import has been successfully finished"*
-6. On the left sidebar, you should see the database `siphappens_db` with 9 tables and 4 triggers.
 
-### Step 4: Database Configuration
-If your MySQL setup uses a password, edit `config/database.php`:
+1. Open your browser and visit `http://localhost/phpmyadmin`.
+2. Select the **Import** tab.
+3. Click **Choose File** and select the project's `database.sql` file.
+4. Click **Import** or **Go** to execute the SQL file.
+5. Verify that the `siphappens_db` database has been created successfully.
 
-```php
-define('DB_HOST', 'localhost');
-define('DB_USER', 'root');
-define('DB_PASS', '');         // ← change to your MySQL password if needed
-define('DB_NAME', 'siphappens_db');
+### Step 4: Configure the Database Connection
+
+If your MySQL installation uses a password, open `config/database.php` and update the database credentials to match your local setup.
+
+Default XAMPP configuration:
+
+- Host: `localhost`
+- Username: `root`
+- Password: empty (default XAMPP configuration)
+- Database: `siphappens_db`
+
+### Step 5: Open the Website
+
+Open your browser and visit:
+
+`http://localhost/SipHappens/`
+
+You can now register an account and explore the coffee ordering system.
+
+## Database Triggers
+
+This project demonstrates the use of database triggers to automate database operations in response to changes in table records.
+
+The triggers are included in the project's SQL file and should be created when the database is imported.
+
+## Project Notes
+
+- This project is intended for academic purposes and local development using XAMPP.
+- Make sure Apache and MySQL are running before accessing the website.
+- Database credentials may need to be adjusted depending on your local MySQL configuration.
