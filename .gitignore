@@ -1,0 +1,20 @@
+# Database
+*.sql
+database/
+
+# Logs
+logs/*.log
+
+# Uploaded media (keeps your repo small)
+assets/user_*.jpg
+assets/user_*.png
+assets/user_*.gif
+assets/prod_*.jpg
+assets/prod_*.png
+assets/post_*.jpg
+assets/post_*.png
+
+# System files
+.DS_Store
+Thumbs.db
+.vscode/

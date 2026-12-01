@@ -4,6 +4,10 @@ require_once __DIR__ . '/functions.php';
 $currentUser = getCurrentUser();
 $cartCount = getCartCount();
 $unreadMessages = isLoggedIn() ? getUnreadMessagesCount($_SESSION['user_id']) : 0;
+
+// Fetch recent order updates using the function
+$recentOrderUpdates = isLoggedIn() ? getRecentOrderUpdates($_SESSION['user_id']) : [];
+$orderNotifications = count($recentOrderUpdates);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -16,6 +20,53 @@ $unreadMessages = isLoggedIn() ? getUnreadMessagesCount($_SESSION['user_id']) : 
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.2.1/css/all.min.css">
     <link rel="stylesheet" href="<?= $baseUrl ?? '' ?>assets/css/style.css">
+    <style>
+        /* Notification Dropdown Styles */
+        .notification-dropdown {
+            position: absolute;
+            top: 100%;
+            right: -50px;
+            width: 320px;
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.4);
+            display: none;
+            z-index: 1000;
+            margin-top: 15px;
+        }
+        .notification-dropdown.active { display: block; }
+        .notif-header {
+            padding: 12px 15px;
+            font-weight: 600;
+            color: var(--text-main);
+            border-bottom: 1px solid var(--border);
+            text-transform: uppercase;
+            font-size: 0.8rem;
+            letter-spacing: 0.5px;
+        }
+        .notif-body { max-height: 300px; overflow-y: auto; }
+        .notif-item {
+            display: flex;
+            gap: 12px;
+            padding: 12px 15px;
+            border-bottom: 1px solid var(--border);
+            text-decoration: none;
+            transition: background 0.2s;
+        }
+        .notif-item:hover { background: var(--dark-bg); }
+        .notif-item:last-child { border-bottom: none; }
+        .notif-icon { font-size: 1.2rem; padding-top: 3px; }
+        .notif-text p { color: var(--text-main); font-size: 0.85rem; margin: 0 0 4px 0; line-height: 1.4; }
+        .notif-text small { color: var(--text-muted); font-size: 0.75rem; }
+        @media (max-width: 900px) {
+            .notification-dropdown {
+                right: auto;
+                left: 50%;
+                transform: translateX(-50%);
+            }
+        }
+    </style>
 </head>
 <body>
     <header>
@@ -29,8 +80,10 @@ $unreadMessages = isLoggedIn() ? getUnreadMessagesCount($_SESSION['user_id']) : 
             <ul>
                 <li><a href="<?= $baseUrl ?? '' ?>index.php">Home</a></li>
                 <li><a href="<?= $baseUrl ?? '' ?>menu.php">Menu</a></li>
+                <li><a href="<?= $baseUrl ?? '' ?>fyp.php"><i class="fas fa-compass"></i> FYP</a></li>
 
                 <?php if (isLoggedIn()): ?>
+
                     <li>
                         <a href="<?= $baseUrl ?? '' ?>messages.php">
                             <i class="fas fa-comments"></i> Messages
@@ -38,6 +91,46 @@ $unreadMessages = isLoggedIn() ? getUnreadMessagesCount($_SESSION['user_id']) : 
                                 <span class="badge"><?= $unreadMessages ?></span>
                             <?php endif; ?>
                         </a>
+                    </li>
+
+                    <li class="notification-dropdown-wrapper" style="position: relative;">
+                        <a href="#" id="notificationBell" title="Order Updates">
+                            <i class="fas fa-bell" style="<?= $orderNotifications > 0 ? 'color: var(--gold);' : '' ?>"></i>
+                            <?php if ($orderNotifications > 0): ?>
+                                <span class="badge" style="background: var(--gold); color: #000;"><?= $orderNotifications ?></span>
+                            <?php endif; ?>
+                        </a>
+
+                        <div class="notification-dropdown" id="notificationMenu">
+                            <div class="notif-header">Order Updates</div>
+                            <div class="notif-body">
+                                <?php if (empty($recentOrderUpdates)): ?>
+                                    <div class="notif-item" style="text-align:center; color: var(--text-muted);">
+                                        No new updates.
+                                    </div>
+                                <?php else: ?>
+                                    <?php foreach ($recentOrderUpdates as $update): ?>
+                                        <!-- Clicking this link will mark it as read and go to order history -->
+                                        <a href="<?= $baseUrl ?? '' ?>profile.php?read_notif=1#order-history" class="notif-item">
+                                            <div class="notif-icon">
+                                                <?php if ($update['status'] === 'processing'): ?>
+                                                    <i class="fas fa-blender" style="color: #3498DB;"></i>
+                                                <?php elseif ($update['status'] === 'delivered'): ?>
+                                                    <i class="fas fa-check-circle" style="color: var(--success);"></i>
+                                                <?php endif; ?>
+                                            </div>
+                                            <div class="notif-text">
+                                                <p>
+                                                    Order <strong><?= htmlspecialchars($update['order_number']) ?></strong> is 
+                                                    <strong><?= htmlspecialchars(ucfirst($update['status'])) ?></strong>.
+                                                </p>
+                                                <small><?= date('M d, g:ia', strtotime($update['created_at'])) ?></small>
+                                            </div>
+                                        </a>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </div>
+                        </div>
                     </li>
 
                     <li>
@@ -49,6 +142,14 @@ $unreadMessages = isLoggedIn() ? getUnreadMessagesCount($_SESSION['user_id']) : 
                             <?= sanitize($currentUser['first_name']) ?>
                         </a>
                     </li>
+
+                    <?php if (isAdmin()): ?>
+                        <li>
+                            <a href="<?= $baseUrl ?? '' ?>admin/index.php" class="admin-link">
+                                <i class="fas fa-shield-halved"></i> Admin
+                            </a>
+                        </li>
+                    <?php endif; ?>
 
                     <li>
                         <form method="POST" action="<?= $baseUrl ?? '' ?>auth/logout.php" style="display:inline;">
@@ -72,16 +173,13 @@ $unreadMessages = isLoggedIn() ? getUnreadMessagesCount($_SESSION['user_id']) : 
 
     <?php if (isLoggedIn()): ?>
 
-    <!-- Cart Toggle Button -->
     <a href="#" class="cart-toggle" id="cartToggleBtn">
         <i class="fas fa-shopping-cart"></i>
         <span class="cart-count" id="sideCartCount"><?= $cartCount ?></span>
     </a>
 
-    <!-- Cart Overlay -->
     <div class="cart-overlay" id="cartOverlay"></div>
 
-    <!-- Sliding Cart Sidebar -->
     <div class="cart-sidebar" id="cartSidebar">
         <div class="cart-sidebar-header">
             <h2>Your Order</h2>
@@ -91,7 +189,6 @@ $unreadMessages = isLoggedIn() ? getUnreadMessagesCount($_SESSION['user_id']) : 
         </div>
 
         <div class="cart-sidebar-items" id="sideCartItems">
-            <!-- Items load here via JS -->
             <div class="loading-cart">
                 <i class="fas fa-spinner fa-spin"></i> Loading...
             </div>
@@ -102,14 +199,39 @@ $unreadMessages = isLoggedIn() ? getUnreadMessagesCount($_SESSION['user_id']) : 
                 <span>Total:</span>
                 <span id="sideCartTotal">₱0.00</span>
             </div>
-
-            <a href="checkout.php" class="btn-primary large" style="display:block; text-align:center;">
-                Checkout
-            </a>
+            <a href="checkout.php" class="btn-primary large" style="display:block; text-align:center;">Checkout</a>
         </div>
     </div>
 
-    <!-- Include Cart Script -->
     <script src="<?= $baseUrl ?? '' ?>assets/js/cart.js"></script>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const bell = document.getElementById('notificationBell');
+        const menu = document.getElementById('notificationMenu');
+        const badge = bell ? bell.querySelector('.badge') : null;
+
+        if (bell && menu) {
+            bell.addEventListener('click', function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                
+                // Toggle the dropdown menu
+                menu.classList.toggle('active');
+
+                // Hide the yellow badge immediately when clicked
+                if (badge && menu.classList.contains('active')) {
+                    badge.style.display = 'none';
+                }
+            });
+
+            document.addEventListener('click', function(e) {
+                if (!menu.contains(e.target) && e.target !== bell) {
+                    menu.classList.remove('active');
+                }
+            });
+        }
+    });
+    </script>
 
     <?php endif; ?>

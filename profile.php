@@ -1,10 +1,18 @@
-
 <?php
 require_once 'includes/functions.php';
 requireLogin();
 
 $baseUrl = '';
 $conn = getConnection();
+
+// ==========================================
+// HANDLE MARKING NOTIFICATIONS AS READ
+// ==========================================
+if (isset($_GET['read_notif']) && $_GET['read_notif'] == 1) {
+    markOrderNotificationsAsRead($_SESSION['user_id']);
+    header('Location: profile.php#order-history');
+    exit();
+}
 
 $profileUserId = filter_var(
     $_GET['id'] ?? $_SESSION['user_id'],
@@ -398,7 +406,7 @@ include 'includes/header.php';
 
         <!-- ORDERS (OWNER ONLY) -->
         <?php if ($isOwnProfile && $orders): ?>
-        <div class="profile-card full-width">
+        <div class="profile-card full-width" id="order-history">
             <h2>
                 <i class="fas fa-shopping-bag"></i> Recent Orders
             </h2>
