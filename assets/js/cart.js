@@ -5,63 +5,126 @@ document.addEventListener('DOMContentLoaded', () => {
     const cartOverlay = document.getElementById('cartOverlay');
     const cartItemsContainer = document.getElementById('sideCartItems');
     const cartTotalElement = document.getElementById('sideCartTotal');
-    
+
+    // Get CSRF token from the logout form in the header
+    const csrfInput = document.querySelector('input[name="csrf_token"]');
+    const csrfToken = csrfInput ? csrfInput.value : '';
+
     // Open Cart
-    if(cartToggle) {
+    if (cartToggle) {
         cartToggle.addEventListener('click', (e) => {
             e.preventDefault();
+
             cartSidebar.classList.add('active');
             cartOverlay.classList.add('active');
+
             loadCartItems();
         });
     }
 
     // Close Cart
     const closeCart = () => {
-        cartSidebar.classList.remove('active');
-        cartOverlay.classList.remove('active');
+        if (cartSidebar) cartSidebar.classList.remove('active');
+        if (cartOverlay) cartOverlay.classList.remove('active');
     };
 
-    if(closeCartBtn) closeCartBtn.addEventListener('click', closeCart);
-    if(cartOverlay) cartOverlay.addEventListener('click', closeCart);
+    if (closeCartBtn) closeCartBtn.addEventListener('click', closeCart);
+    if (cartOverlay) cartOverlay.addEventListener('click', closeCart);
 
     // Fetch cart items via PHP
     function loadCartItems() {
-        fetch('cart-ajax.php?action=get_cart')
-            .then(response => response.text())
+        fetch('/SipHappens/cart-ajax.php?action=get_cart')
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Failed to load cart items.');
+                }
+
+                return response.text();
+            })
             .then(html => {
-                cartItemsContainer.innerHTML = html;
+                if (cartItemsContainer) {
+                    cartItemsContainer.innerHTML = html;
+                }
+
                 updateCartTotal();
+            })
+            .catch(error => {
+                console.error(error);
+
+                if (cartItemsContainer) {
+                    cartItemsContainer.innerHTML =
+                        '<p>Unable to load cart items. Please try again.</p>';
+                }
             });
     }
 
     // Update the total price displayed in the sidebar
     function updateCartTotal() {
-        fetch('cart-ajax.php?action=get_total')
-            .then(response => response.json())
+        fetch('/SipHappens/cart-ajax.php?action=get_total')
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Failed to load cart total.');
+                }
+
+                return response.json();
+            })
             .then(data => {
-                cartTotalElement.textContent = data.total;
-                document.getElementById('sideCartCount').textContent = data.count;
+                if (cartTotalElement) {
+                    cartTotalElement.textContent = data.total;
+                }
+
+                const cartCountElement = document.getElementById('sideCartCount');
+
+                if (cartCountElement) {
+                    cartCountElement.textContent = data.count;
+                }
+            })
+            .catch(error => {
+                console.error(error);
             });
     }
 
     // Handle removing items inside the sidebar
     document.addEventListener('click', (e) => {
-        if (e.target.closest('.remove-side-item')) {
-            const btn = e.target.closest('.remove-side-item');
-            const cartKey = btn.dataset.key;
-            
-            const formData = new FormData();
-            formData.append('action', 'remove_side');
-            formData.append('cart_key', cartKey);
+        const btn = e.target.closest('.remove-side-item');
 
-            fetch('cart-ajax.php', {
-                method: 'POST',
-                body: formData
-            })
-            .then(() => {
-                loadCartItems(); // Reload items
-            });
+        if (!btn) return;
+
+        const cartKey = btn.dataset.key;
+
+        if (!cartKey) return;
+
+        if (!csrfToken) {
+            console.error('CSRF token is missing.');
+            return;
         }
+
+        const formData = new FormData();
+
+        formData.append('action', 'remove_side');
+        formData.append('cart_key', cartKey);
+        formData.append('csrf_token', csrfToken);
+
+        fetch('cart-ajax.php', {
+            method: 'POST',
+            body: formData
+        })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Failed to remove cart item.');
+                }
+
+                return response.json();
+            })
+            .then(data => {
+                if (data.status === 'success') {
+                    loadCartItems();
+                } else {
+                    console.error(data.message || 'Unable to remove cart item.');
+                }
+            })
+            .catch(error => {
+                console.error(error);
+            });
     });
 });

@@ -9,29 +9,52 @@ if (isLoggedIn()) {
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $email = sanitize($_POST['email'] ?? '');
-    $password = $_POST['password'] ?? '';
 
-    if (empty($email) || empty($password)) {
-        $error = 'Please fill in all fields';
+    // Verify CSRF token
+    if (!verifyCsrfToken()) {
+        $error = 'Invalid form submission. Please refresh the page and try again.';
     } else {
-        $conn = getConnection();
-        $stmt = $conn->prepare("SELECT * FROM users WHERE email = ?");
-        $stmt->bind_param("s", $email);
-        $stmt->execute();
-        $result = $stmt->get_result();
+        $email = trim($_POST['email'] ?? '');
+        $password = $_POST['password'] ?? '';
 
-        if ($user = $result->fetch_assoc()) {
-            if (password_verify($password, $user['password_hash'])) {
-                $_SESSION['user_id'] = $user['user_id'];
-                $_SESSION['user_name'] = $user['first_name'];
-                header('Location: ../index.php');
-                exit();
+        if (empty($email) || empty($password)) {
+            $error = 'Please fill in all fields';
+        } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $error = 'Please enter a valid email address';
+        } else {
+            $conn = getConnection();
+
+            $stmt = $conn->prepare("SELECT * FROM users WHERE email = ?");
+            $stmt->bind_param("s", $email);
+            $stmt->execute();
+
+            $result = $stmt->get_result();
+
+            if ($user = $result->fetch_assoc()) {
+                if (password_verify($password, $user['password_hash'])) {
+
+                    // Regenerate session ID to prevent session fixation
+                    session_regenerate_id(true);
+
+                    $_SESSION['user_id'] = $user['user_id'];
+                    $_SESSION['user_name'] = $user['first_name'];
+
+                    // Generate a new CSRF token after login
+                    unset($_SESSION['csrf_token']);
+
+                    $stmt->close();
+                    $conn->close();
+
+                    header('Location: ../index.php');
+                    exit();
+                }
             }
+
+            $error = 'Invalid email or password';
+
+            $stmt->close();
+            $conn->close();
         }
-        $error = 'Invalid email or password';
-        $stmt->close();
-        $conn->close();
     }
 }
 ?>
@@ -53,18 +76,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
 
             <?php if ($error): ?>
-                <div class="alert alert-error"><?= $error ?></div>
+                <div class="alert alert-error"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div>
             <?php endif; ?>
 
             <form method="POST" class="auth-form">
+
+                <?= csrfField() ?>
+
                 <div class="form-group">
                     <input type="email" name="email" id="email" required>
                     <label for="email">Email Address</label>
                 </div>
+
                 <div class="form-group">
                     <input type="password" name="password" id="password" required>
                     <label for="password">Password</label>
                 </div>
+
                 <button type="submit" class="auth-button">Sign In</button>
             </form>
 
