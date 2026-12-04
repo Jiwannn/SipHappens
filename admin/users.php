@@ -1,4 +1,3 @@
-
 <?php
 $pageTitle = 'Users';
 require_once __DIR__ . '/includes/admin_header.php';
@@ -125,6 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+// Fetch users.
 $users = $conn->query("
     SELECT user_id, first_name, last_name, email, role, created_at
     FROM users
@@ -136,108 +136,209 @@ $users = $conn->query("
 /* ========================================
    SipHappens Coffee - Role Dropdown
    White and Orange Theme
-<?php endif; ?>
+======================================== */
 
-<table class="admin-table">
-    <thead>
-        <tr>
-            <th>Name</th>
-            <th>Email</th>
-            <th>Role</th>
-            <th>Joined</th>
+.role-action-form {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
 
-            <?php if ($isOwnerAccount): ?>
-                <th>Actions</th>
-            <?php endif; ?>
-        </tr>
-    </thead>
+.role-select {
+    padding: 8px 12px;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    background: #fff;
+    color: #333;
+    font-size: 0.9rem;
+    cursor: pointer;
+    min-width: 120px;
+}
 
-    <tbody>
-    <?php while ($u = $users->fetch_assoc()): ?>
-        <tr>
-            <td>
-                <?= sanitize(
-                    $u['first_name'] . ' ' . $u['last_name']
-                ) ?>
-            </td>
+.role-select:focus {
+    outline: none;
+    border-color: #f39c12;
+    box-shadow: 0 0 0 2px rgba(243, 156, 18, 0.15);
+}
 
-            <td><?= sanitize($u['email']) ?></td>
+.role-select option {
+    background: #fff;
+    color: #333;
+}
 
-            <td>
-                <span class="status <?= $u['role'] === 'admin' || $u['role'] === 'owner'
-                    ? 'processing'
-                    : 'pending' ?>">
-                    <?= sanitize($u['role']) ?>
-                </span>
-            </td>
+.btn-accept {
+    padding: 8px 14px;
+    background: #f39c12;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+}
 
-            <td>
-                <?= date('M d, Y', strtotime($u['created_at'])) ?>
-            </td>
+.btn-accept:hover {
+    background: #e67e22;
+}
 
-            <?php if ($isOwnerAccount): ?>
-                <td>
-                    <?php if (
-                        (int)$u['user_id'] !== (int)$_SESSION['user_id']
-                    ): ?>
+@media (max-width: 768px) {
+    .role-action-form {
+        flex-direction: column;
+        align-items: stretch;
+    }
 
-                        <form method="POST" class="role-action-form">
-                            <?= csrfField() ?>
+    .role-select,
+    .btn-accept {
+        width: 100%;
+    }
+}
+</style>
 
-                            <input
-                                type="hidden"
-                                name="user_id"
-                                value="<?= (int)$u['user_id'] ?>"
-                            >
+<div class="admin-content">
 
-                            <select
-                                name="role"
-                                class="role-select"
-                                aria-label="Select role for <?= sanitize(
-                                    $u['first_name'] . ' ' . $u['last_name']
-                                ) ?>"
-                                required
-                            >
-                                <option
-                                    value="customer"
-                                    <?= $u['role'] === 'customer' ? 'selected' : '' ?>
-                                >
-                                    Customer
-                                </option>
+    <div class="admin-page-header">
+        <h1>Users</h1>
+        <p>View registered users and manage their accounts.</p>
+    </div>
 
-                                <option
-                                    value="admin"
-                                    <?= $u['role'] === 'admin' ? 'selected' : '' ?>
-                                >
-                                    Admin
-                                </option>
+    <?php if ($actionMsg): ?>
+        <div class="alert alert-success">
+            <?= sanitize($actionMsg) ?>
+        </div>
+    <?php endif; ?>
 
-                                <option
-                                    value="owner"
-                                    <?= $u['role'] === 'owner' ? 'selected' : '' ?>
-                                >
-                                    Owner
-                                </option>
-                            </select>
+    <?php if ($actionErr): ?>
+        <div class="alert alert-error">
+            <?= sanitize($actionErr) ?>
+        </div>
+    <?php endif; ?>
 
-                            <button type="submit" class="btn-accept">
-                                Update Role
-                            </button>
-                        </form>
+    <div class="table-container">
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Joined</th>
 
-                    <?php else: ?>
-
-                        <span style="color:var(--text-muted);font-size:0.8rem;">
-                            You
-                        </span>
-
+                    <?php if ($isOwnerAccount): ?>
+                        <th>Actions</th>
                     <?php endif; ?>
-                </td>
-            <?php endif; ?>
-        </tr>
-    <?php endwhile; ?>
-    </tbody>
-</table>
+                </tr>
+            </thead>
+
+            <tbody>
+            <?php while ($u = $users->fetch_assoc()): ?>
+                <tr>
+                    <td>
+                        <?= sanitize(
+                            $u['first_name'] . ' ' . $u['last_name']
+                        ) ?>
+                    </td>
+
+                    <td>
+                        <?= sanitize($u['email']) ?>
+                    </td>
+
+                    <td>
+                        <span class="status <?= 
+                            $u['role'] === 'admin' || $u['role'] === 'owner'
+                                ? 'processing'
+                                : 'pending'
+                        ?>">
+                            <?= sanitize($u['role']) ?>
+                        </span>
+                    </td>
+
+                    <td>
+                        <?= date(
+                            'M d, Y',
+                            strtotime($u['created_at'])
+                        ) ?>
+                    </td>
+
+                    <?php if ($isOwnerAccount): ?>
+                        <td>
+                            <?php if (
+                                (int)$u['user_id'] !==
+                                (int)$_SESSION['user_id']
+                            ): ?>
+
+                                <form
+                                    method="POST"
+                                    class="role-action-form"
+                                >
+                                    <?= csrfField() ?>
+
+                                    <input
+                                        type="hidden"
+                                        name="user_id"
+                                        value="<?= (int)$u['user_id'] ?>"
+                                    >
+
+                                    <select
+                                        name="role"
+                                        class="role-select"
+                                        aria-label="Select role for <?= sanitize(
+                                            $u['first_name'] . ' ' . $u['last_name']
+                                        ) ?>"
+                                        required
+                                    >
+                                        <option
+                                            value="customer"
+                                            <?= $u['role'] === 'customer'
+                                                ? 'selected'
+                                                : '' ?>
+                                        >
+                                            Customer
+                                        </option>
+
+                                        <option
+                                            value="admin"
+                                            <?= $u['role'] === 'admin'
+                                                ? 'selected'
+                                                : '' ?>
+                                        >
+                                            Admin
+                                        </option>
+
+                                        <option
+                                            value="owner"
+                                            <?= $u['role'] === 'owner'
+                                                ? 'selected'
+                                                : '' ?>
+                                        >
+                                            Owner
+                                        </option>
+                                    </select>
+
+                                    <button
+                                        type="submit"
+                                        class="btn-accept"
+                                    >
+                                        Update Role
+                                    </button>
+                                </form>
+
+                            <?php else: ?>
+
+                                <span style="color:var(--text-muted);font-size:0.8rem;">
+                                    You
+                                </span>
+
+                            <?php endif; ?>
+                        </td>
+                    <?php endif; ?>
+                </tr>
+            <?php endwhile; ?>
+            </tbody>
+        </table>
+    </div>
+
+</div>
 
 <?php
 $conn->close();
