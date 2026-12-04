@@ -143,14 +143,12 @@ function csrfToken() {
     if (empty($_SESSION['csrf_token'])) {
         $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     }
-
     return $_SESSION['csrf_token'];
 }
 
 function csrfField() {
     return '<input type="hidden" name="csrf_token" value="' .
-        htmlspecialchars(csrfToken(), ENT_QUOTES, 'UTF-8') .
-        '">';
+        htmlspecialchars(csrfToken(), ENT_QUOTES, 'UTF-8') . '">';
 }
 
 function verifyCsrfToken($token = null) {
@@ -164,7 +162,6 @@ function verifyCsrfToken($token = null) {
     ) {
         return false;
     }
-
     return hash_equals($_SESSION['csrf_token'], $token);
 }
 
@@ -208,19 +205,15 @@ function getUnreadMessagesCount($userId) {
 
     $stmt->bind_param("i", $userId);
     $stmt->execute();
-
     $result = $stmt->get_result();
     $count = $result->fetch_assoc()['count'];
-
     $stmt->close();
     $conn->close();
-
     return $count;
 }
 
 function getStarRating($rating) {
     $html = '<div class="star-rating">';
-
     for ($i = 1; $i <= 5; $i++) {
         if ($i <= round($rating)) {
             $html .= '<i class="fas fa-star filled"></i>';
@@ -228,19 +221,15 @@ function getStarRating($rating) {
             $html .= '<i class="far fa-star"></i>';
         }
     }
-
     $html .= '</div>';
-
     return $html;
 }
 
 function getProductImage($imageName) {
     $path = 'assets/' . $imageName;
-
     if (file_exists(__DIR__ . '/../' . $path)) {
         return $path;
     }
-
     return 'https://via.placeholder.com/300x300?text=Coffee';
 }
 
