@@ -19,7 +19,7 @@ $orderNotifications = count($recentOrderUpdates);
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.2.1/css/all.min.css">
-    <link rel="stylesheet" href="<?= $baseUrl ?? '' ?>assets/css/style.css">
+    <link rel="stylesheet" href="<?= $baseUrl ?? '' ?>assets/css/style.css?v=<?= @filemtime(__DIR__ . '/../assets/css/style.css') ?: 1 ?>">
     <style>
         /* Notification Dropdown Styles */
         .notification-dropdown {
@@ -102,29 +102,42 @@ $orderNotifications = count($recentOrderUpdates);
                         </a>
 
                         <div class="notification-dropdown" id="notificationMenu">
-                            <div class="notif-header">Order Updates</div>
+                            <div class="notif-header" style="display:flex; justify-content:space-between; align-items:center;">
+                                <span>Order Updates</span>
+                                <?php if (!empty($recentOrderUpdates)): ?>
+                                    <a href="<?= $baseUrl ?? '' ?>profile.php?read_notif=all#order-history" style="font-size:0.72rem; color:var(--primary); text-transform:none; letter-spacing:0;">
+                                        Mark all read
+                                    </a>
+                                <?php endif; ?>
+                            </div>
                             <div class="notif-body">
                                 <?php if (empty($recentOrderUpdates)): ?>
-                                    <div class="notif-item" style="text-align:center; color: var(--text-muted);">
+                                    <div class="notif-item" style="text-align:center; color: var(--text-muted); justify-content: center;">
                                         No new updates.
                                     </div>
                                 <?php else: ?>
                                     <?php foreach ($recentOrderUpdates as $update): ?>
-                                        <!-- Clicking this link will mark it as read and go to order history -->
-                                        <a href="<?= $baseUrl ?? '' ?>profile.php?read_notif=1#order-history" class="notif-item">
+                                        <a href="<?= $baseUrl ?? '' ?>profile.php?read_notif=<?= (int)$update['order_id'] ?>#order-<?= (int)$update['order_id'] ?>" class="notif-item">
                                             <div class="notif-icon">
                                                 <?php if ($update['status'] === 'processing'): ?>
                                                     <i class="fas fa-blender" style="color: #3498DB;"></i>
                                                 <?php elseif ($update['status'] === 'delivered'): ?>
                                                     <i class="fas fa-check-circle" style="color: var(--success);"></i>
+                                                <?php elseif ($update['status'] === 'cancelled'): ?>
+                                                    <i class="fas fa-times-circle" style="color: var(--error);"></i>
                                                 <?php endif; ?>
                                             </div>
                                             <div class="notif-text">
                                                 <p>
-                                                    Order <strong><?= htmlspecialchars($update['order_number']) ?></strong> is 
-                                                    <strong><?= htmlspecialchars(ucfirst($update['status'])) ?></strong>.
+                                                    <?php if ($update['status'] === 'processing'): ?>
+                                                        Order <strong><?= htmlspecialchars($update['order_number'], ENT_QUOTES, 'UTF-8') ?></strong> is now being <strong>processed</strong>.
+                                                    <?php elseif ($update['status'] === 'delivered'): ?>
+                                                        Order <strong><?= htmlspecialchars($update['order_number'], ENT_QUOTES, 'UTF-8') ?></strong> has been <strong>delivered</strong>.
+                                                    <?php elseif ($update['status'] === 'cancelled'): ?>
+                                                        Order <strong><?= htmlspecialchars($update['order_number'], ENT_QUOTES, 'UTF-8') ?></strong> has been <strong>cancelled</strong>.
+                                                    <?php endif; ?>
                                                 </p>
-                                                <small><?= date('M d, g:ia', strtotime($update['created_at'])) ?></small>
+                                                <small>Order placed <?= date('M d, Y g:ia', strtotime($update['created_at'])) ?></small>
                                             </div>
                                         </a>
                                     <?php endforeach; ?>
@@ -135,10 +148,10 @@ $orderNotifications = count($recentOrderUpdates);
 
                     <li>
                         <a href="<?= $baseUrl ?? '' ?>profile.php" class="nav-profile">
-                            <img src="assets/<?= sanitize($currentUser['profile_image']) ?>"
+                            <img src="<?= sanitize(getUserAvatar($currentUser['profile_image'] ?? '', $baseUrl ?? '')) ?>"
                                  alt="Profile"
                                  class="nav-avatar"
-                                 onerror="this.src='https://via.placeholder.com/30?text=U'">
+                                 onerror="this.onerror=null;this.src='<?= $baseUrl ?? '' ?>assets/default.png'">
                             <?= sanitize($currentUser['first_name']) ?>
                         </a>
                     </li>
@@ -199,11 +212,11 @@ $orderNotifications = count($recentOrderUpdates);
                 <span>Total:</span>
                 <span id="sideCartTotal">₱0.00</span>
             </div>
-            <a href="checkout.php" class="btn-primary large" style="display:block; text-align:center;">Checkout</a>
+            <a href="<?= $baseUrl ?? '' ?>checkout.php" class="btn-primary large" style="display:block; text-align:center;">Checkout</a>
         </div>
     </div>
 
-    <script src="<?= $baseUrl ?? '' ?>assets/js/cart.js"></script>
+    <script src="<?= $baseUrl ?? '' ?>assets/js/cart.js?v=<?= @filemtime(__DIR__ . '/../assets/js/cart.js') ?: 1 ?>"></script>
 
     <script>
     document.addEventListener('DOMContentLoaded', function() {
@@ -218,11 +231,6 @@ $orderNotifications = count($recentOrderUpdates);
                 
                 // Toggle the dropdown menu
                 menu.classList.toggle('active');
-
-                // Hide the yellow badge immediately when clicked
-                if (badge && menu.classList.contains('active')) {
-                    badge.style.display = 'none';
-                }
             });
 
             document.addEventListener('click', function(e) {

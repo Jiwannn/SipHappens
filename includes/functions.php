@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../config/database.php';
 
@@ -10,7 +9,10 @@ function isLoggedIn() {
 
 function requireLogin() {
     if (!isLoggedIn()) {
-        header('Location: auth/login.php');
+        $loginUrl = is_file('auth/login.php')
+            ? 'auth/login.php'
+            : (is_file('../auth/login.php') ? '../auth/login.php' : 'auth/login.php');
+        header('Location: ' . $loginUrl);
         exit();
     }
 }
@@ -225,12 +227,141 @@ function getStarRating($rating) {
     return $html;
 }
 
-function getProductImage($imageName) {
-    $path = 'assets/' . $imageName;
-    if (file_exists(__DIR__ . '/../' . $path)) {
-        return $path;
+function getProductImage($imageName, $baseUrl = '') {
+    $safeName = basename((string)$imageName);
+    if ($safeName !== '' && is_file(__DIR__ . '/../assets/' . $safeName)) {
+        return $baseUrl . 'assets/' . $safeName;
     }
-    return 'https://via.placeholder.com/300x300?text=Coffee';
+    if (is_file(__DIR__ . '/../assets/default-coffee.jpg')) {
+        return $baseUrl . 'assets/default-coffee.jpg';
+    }
+    return $baseUrl . 'assets/espresso.jpg';
+}
+
+function getUserAvatar($imageName, $baseUrl = '') {
+    $safeName = basename((string)$imageName);
+    if ($safeName !== '' && is_file(__DIR__ . '/../assets/' . $safeName)) {
+        return $baseUrl . 'assets/' . $safeName;
+    }
+    return $baseUrl . 'assets/default.png';
+}
+
+function detectImageMimeType($filePath) {
+    if (class_exists('finfo')) {
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime = $finfo->file($filePath);
+        if (is_string($mime) && $mime !== '') {
+            return $mime;
+        }
+    }
+    $info = @getimagesize($filePath);
+    return is_array($info) && !empty($info['mime']) ? $info['mime'] : '';
+}
+
+/**
+ * Atomically cancel an order and restock its items using row-level locking.
+ * Guarantees stock cannot be restored more than once.
+ */
+function cancelOrderAndRestock(mysqli $conn, int $orderId, ?int $customerUserId = null, array $allowedStatuses = ['pending']): array {
+    $inTransaction = false;
+
+    try {
+        $conn->begin_transaction();
+        $inTransaction = true;
+
+        if ($customerUserId !== null) {
+            $stmt = $conn->prepare(
+                "SELECT status FROM orders WHERE order_id = ? AND user_id = ? FOR UPDATE"
+            );
+            $stmt->bind_param("ii", $orderId, $customerUserId);
+        } else {
+            $stmt = $conn->prepare(
+                "SELECT status FROM orders WHERE order_id = ? FOR UPDATE"
+            );
+            $stmt->bind_param("i", $orderId);
+        }
+
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+
+        if (!$row) {
+            $conn->rollback();
+            $inTransaction = false;
+            return ['success' => false, 'message' => 'Order not found.'];
+        }
+
+        $currentStatus = $row['status'];
+
+        if (!in_array($currentStatus, $allowedStatuses, true)) {
+            $conn->rollback();
+            $inTransaction = false;
+            return [
+                'success' => false,
+                'message' => "Cannot cancel an order with status '{$currentStatus}'."
+            ];
+        }
+
+        if ($customerUserId !== null) {
+            // Customer cancelled their own order; no unread customer alert needed.
+            $stmt = $conn->prepare(
+                "UPDATE orders
+                 SET status = 'cancelled', customer_viewed = 1
+                 WHERE order_id = ? AND user_id = ? AND status = ?"
+            );
+            $stmt->bind_param("iis", $orderId, $customerUserId, $currentStatus);
+        } else {
+            // Admin/Owner cancelled the order; notify the customer.
+            $stmt = $conn->prepare(
+                "UPDATE orders
+                 SET status = 'cancelled', customer_viewed = 0
+                 WHERE order_id = ? AND status = ?"
+            );
+            $stmt->bind_param("is", $orderId, $currentStatus);
+        }
+
+        $stmt->execute();
+        $updatedRows = $stmt->affected_rows;
+        $stmt->close();
+
+        if ($updatedRows !== 1) {
+            $conn->rollback();
+            $inTransaction = false;
+            return ['success' => false, 'message' => 'Order status changed before cancellation could complete.'];
+        }
+
+        $itemsStmt = $conn->prepare(
+            "SELECT product_id, quantity FROM order_items WHERE order_id = ?"
+        );
+        $itemsStmt->bind_param("i", $orderId);
+        $itemsStmt->execute();
+        $itemsRes = $itemsStmt->get_result();
+
+        $restockStmt = $conn->prepare(
+            "UPDATE products SET stock = stock + ? WHERE product_id = ?"
+        );
+
+        while ($item = $itemsRes->fetch_assoc()) {
+            $qty = (int)$item['quantity'];
+            $prodId = (int)$item['product_id'];
+            $restockStmt->bind_param("ii", $qty, $prodId);
+            $restockStmt->execute();
+        }
+
+        $restockStmt->close();
+        $itemsStmt->close();
+
+        $conn->commit();
+        $inTransaction = false;
+
+        return ['success' => true, 'message' => "Order marked as 'cancelled' and stock restored."];
+    } catch (Throwable $e) {
+        if ($inTransaction) {
+            try { $conn->rollback(); } catch (Throwable $x) {}
+        }
+        logError('Order cancellation failed', $e->getMessage());
+        return ['success' => false, 'message' => 'Failed to cancel order. Please try again.'];
+    }
 }
 
 /**
@@ -244,10 +375,10 @@ function getRecentOrderUpdates($userId) {
         SELECT order_id, order_number, status, created_at
         FROM orders
         WHERE user_id = ?
-        AND status IN ('processing', 'delivered')
+        AND status IN ('processing', 'delivered', 'cancelled')
         AND customer_viewed = 0
-        ORDER BY created_at DESC
-        LIMIT 4
+        ORDER BY order_id DESC
+        LIMIT 10
     ");
 
     $stmt->bind_param("i", $userId);
@@ -266,18 +397,28 @@ function getRecentOrderUpdates($userId) {
 }
 
 /**
- * Mark all unseen order notifications as viewed.
+ * Mark unseen order notification(s) as viewed.
  */
-function markOrderNotificationsAsRead($userId) {
+function markOrderNotificationsAsRead($userId, $orderId = null) {
     $conn = getConnection();
 
-    $stmt = $conn->prepare("
-        UPDATE orders
-        SET customer_viewed = 1
-        WHERE user_id = ? AND customer_viewed = 0
-    ");
+    if ($orderId !== null && (int)$orderId > 0) {
+        $oid = (int)$orderId;
+        $stmt = $conn->prepare("
+            UPDATE orders
+            SET customer_viewed = 1
+            WHERE order_id = ? AND user_id = ? AND customer_viewed = 0
+        ");
+        $stmt->bind_param("ii", $oid, $userId);
+    } else {
+        $stmt = $conn->prepare("
+            UPDATE orders
+            SET customer_viewed = 1
+            WHERE user_id = ? AND customer_viewed = 0
+        ");
+        $stmt->bind_param("i", $userId);
+    }
 
-    $stmt->bind_param("i", $userId);
     $stmt->execute();
 
     $stmt->close();

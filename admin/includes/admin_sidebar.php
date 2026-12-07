@@ -1,4 +1,3 @@
-
 <?php
 $adminPage = basename($_SERVER['PHP_SELF']);
 

@@ -31,8 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_post'])) {
             if ($_FILES['post_image']['error'] !== UPLOAD_ERR_OK) {
                 $error = 'There was a problem uploading the image.';
             } else {
-                $finfo = new finfo(FILEINFO_MIME_TYPE);
-                $fileType = $finfo->file($_FILES['post_image']['tmp_name']);
+                $fileType = detectImageMimeType($_FILES['post_image']['tmp_name']);
 
                 $allowed = [
                     'image/jpeg' => 'jpg',

@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/functions.php';
 
@@ -102,31 +101,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
 
             $existingUser = $stmt->get_result()->fetch_assoc();
             $stmt->close();
-            $codeRow = null;
-
-            // Validate admin invite code if registering as admin
-            if ($role === 'admin') {
-                if ($adminCode === '') {
-                    $error = 'Admin invite code is required.';
-                } else {
-                    // SECURITY: Fetch all unused codes and verify the hash
-                    $stmt = $conn->prepare("SELECT code_id, code FROM admin_codes WHERE is_used = 0");
-                    $stmt->execute();
-                    $resultCodes = $stmt->get_result();
-                    
-                    while ($row = $resultCodes->fetch_assoc()) {
-                        if (password_verify($adminCode, $row['code'])) {
-                            $codeRow = $row;
-                            break;
-                        }
-                    }
-                    $stmt->close();
-
-                    if (!$codeRow) {
-                        $error = 'Invalid or already-used admin invite code.';
-                    }
-                }
-            }
 
             if ($existingUser) {
                 throw new RuntimeException('EMAIL_EXISTS');
@@ -136,7 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
 
             /*
              * Validate and lock the invitation.
-             * New invitation codes are stored as SHA-256 hashes.
+             * Invitation codes are stored as SHA-256 hashes (matching admin_codes.php).
              */
             if ($role === 'admin') {
                 $codeHash = hash('sha256', $adminCode);

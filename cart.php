@@ -31,7 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Only allow active products
             $stmt = $conn->prepare(
-                "SELECT product_id, product_name, price
+                "SELECT product_id, product_name, price, stock
                  FROM products
                  WHERE product_id = ? AND is_active = 1"
             );
@@ -44,6 +44,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if (!$product) {
                 $response['message'] = 'Product not found or unavailable.';
+            } elseif ((int)$product['stock'] <= 0) {
+                $response['message'] = 'This product is currently out of stock.';
             } else {
                 $toppingsText = "None";
                 $toppingsPrice = 0;
@@ -108,9 +110,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if (empty($response['message']) || $response['message'] === 'Invalid request.') {
 
+                    $availableStock = (int)$product['stock'];
+                    $currentProductQtyInCart = 0;
+                    foreach ($_SESSION['cart'] as $existingItem) {
+                        if (isset($existingItem['id']) && (int)$existingItem['id'] === $productId) {
+                            $currentProductQtyInCart += (int)($existingItem['quantity'] ?? 0);
+                        }
+                    }
+
                     $cartKey = $productId . '_' . md5($toppingsText);
 
-                    if (isset($_SESSION['cart'][$cartKey])) {
+                    if ($currentProductQtyInCart + 1 > $availableStock) {
+                        $response['message'] = 'Not enough stock available. Only ' . $availableStock . ' left.';
+                    } elseif (isset($_SESSION['cart'][$cartKey])) {
 
                         // Prevent excessive quantities
                         if ($_SESSION['cart'][$cartKey]['quantity'] >= 99) {
@@ -173,12 +185,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $quantity >= 1 &&
                 $quantity <= 99
             ) {
-                $_SESSION['cart'][$cartKey]['quantity'] = $quantity;
+                $targetProductId = (int)($_SESSION['cart'][$cartKey]['id'] ?? 0);
+                $conn = getConnection();
+                $stmt = $conn->prepare("SELECT stock, is_active FROM products WHERE product_id = ?");
+                $stmt->bind_param("i", $targetProductId);
+                $stmt->execute();
+                $prodRow = $stmt->get_result()->fetch_assoc();
+                $stmt->close();
+                $conn->close();
 
-                $response = [
-                    'status' => 'success',
-                    'message' => 'Cart quantity updated.'
-                ];
+                if (!$prodRow || !$prodRow['is_active']) {
+                    $response['message'] = 'Product is no longer available.';
+                } else {
+                    $otherQty = 0;
+                    foreach ($_SESSION['cart'] as $k => $existingItem) {
+                        if ($k !== $cartKey && (int)($existingItem['id'] ?? 0) === $targetProductId) {
+                            $otherQty += (int)($existingItem['quantity'] ?? 0);
+                        }
+                    }
+                    if ($otherQty + $quantity > (int)$prodRow['stock']) {
+                        $response['message'] = 'Requested quantity exceeds available stock (' . (int)$prodRow['stock'] . ').';
+                    } else {
+                        $_SESSION['cart'][$cartKey]['quantity'] = $quantity;
+
+                        $response = [
+                            'status' => 'success',
+                            'message' => 'Cart quantity updated.'
+                        ];
+                    }
+                }
             } else {
                 $response['message'] = 'Invalid cart item or quantity.';
             }

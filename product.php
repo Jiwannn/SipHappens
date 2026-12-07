@@ -70,6 +70,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_review'])) {
             );
 
             if ($stmt->execute()) {
+                // Keep product rating aggregates in sync even on hosts without DB triggers (e.g. InfinityFree)
+                $syncStmt = $conn->prepare("
+                    UPDATE products
+                    SET
+                        average_rating = COALESCE((SELECT AVG(rating) FROM reviews WHERE product_id = ?), 0),
+                        total_reviews = (SELECT COUNT(*) FROM reviews WHERE product_id = ?)
+                    WHERE product_id = ?
+                ");
+                $syncStmt->bind_param("iii", $productId, $productId, $productId);
+                $syncStmt->execute();
+                $syncStmt->close();
+
+                // Refresh displayed product rating
+                $refreshStmt = $conn->prepare("SELECT average_rating, total_reviews FROM products WHERE product_id = ?");
+                $refreshStmt->bind_param("i", $productId);
+                $refreshStmt->execute();
+                $refreshed = $refreshStmt->get_result()->fetch_assoc();
+                $refreshStmt->close();
+                if ($refreshed) {
+                    $product['average_rating'] = $refreshed['average_rating'];
+                    $product['total_reviews'] = $refreshed['total_reviews'];
+                }
+
                 $reviewMessage = 'Thank you for your review!';
                 $submittedReviewText = '';
             } else {
@@ -140,6 +163,11 @@ include 'includes/header.php';
                 <?= formatPrice($product['price']) ?>
             </p>
 
+            <p class="stock-indicator" style="margin-bottom: 18px; font-size: 0.9rem; color: <?= (int)$product['stock'] > 0 ? 'var(--success)' : 'var(--error)' ?>;">
+                <i class="fas <?= (int)$product['stock'] > 0 ? 'fa-check-circle' : 'fa-times-circle' ?>"></i>
+                <?= (int)$product['stock'] > 0 ? 'In Stock (' . (int)$product['stock'] . ' available)' : 'Currently Out of Stock' ?>
+            </p>
+
             <!-- Add to Cart Form -->
             <form method="POST"
                   action="cart.php"
@@ -187,9 +215,15 @@ include 'includes/header.php';
 
                 </div>
 
+                <?php if ((int)$product['stock'] > 0): ?>
                 <button type="submit" class="btn-add large">
                     Add to Cart
                 </button>
+                <?php else: ?>
+                <button type="button" class="btn-add large btn-out-of-stock" disabled>
+                    Out of Stock
+                </button>
+                <?php endif; ?>
 
             </form>
 
@@ -369,7 +403,7 @@ document.getElementById('addToCartForm').addEventListener('submit', function(e) 
         }
 
         // Refresh cart sidebar
-        return fetch('/SipHappens/cart-ajax.php?action=get_cart')
+        return fetch('cart-ajax.php?action=get_cart')
             .then(response => {
                 if (!response.ok) {
                     throw new Error('Failed to refresh cart.');
@@ -385,7 +419,7 @@ document.getElementById('addToCartForm').addEventListener('submit', function(e) 
                 }
 
                 // Refresh cart total and item count
-               return fetch('/SipHappens/cart-ajax.php?action=get_total');
+               return fetch('cart-ajax.php?action=get_total');
             })
             .then(response => {
                 if (!response.ok) {

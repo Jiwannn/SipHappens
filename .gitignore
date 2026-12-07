@@ -14,6 +14,9 @@ assets/prod_*.png
 assets/post_*.jpg
 assets/post_*.png
 
+# Hosted credentials (keep private)
+config/database.hosted.php
+
 # System files
 .DS_Store
 Thumbs.db

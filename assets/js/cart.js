@@ -33,7 +33,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Fetch cart items via PHP
     function loadCartItems() {
-        fetch('/SipHappens/cart-ajax.php?action=get_cart')
+        fetch('cart-ajax.php?action=get_cart')
             .then(response => {
                 if (!response.ok) {
                     throw new Error('Failed to load cart items.');
@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Update the total price displayed in the sidebar
     function updateCartTotal() {
-        fetch('/SipHappens/cart-ajax.php?action=get_total')
+        fetch('cart-ajax.php?action=get_total')
             .then(response => {
                 if (!response.ok) {
                     throw new Error('Failed to load cart total.');

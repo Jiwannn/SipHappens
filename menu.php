@@ -7,6 +7,10 @@ $baseUrl = '';
 
 $allowedCategories = ['all', 'hot', 'cold', 'frappe'];
 $category = $_GET['category'] ?? 'all';
+$search = trim($_GET['search'] ?? '');
+if (strlen($search) > 100) {
+    $search = substr($search, 0, 100);
+}
 
 if (!in_array($category, $allowedCategories, true)) {
     $category = 'all';
@@ -14,24 +18,29 @@ if (!in_array($category, $allowedCategories, true)) {
 
 $conn = getConnection();
 
-if ($category === 'all') {
-    $result = $conn->query(
-        "SELECT * FROM products
-         WHERE is_active = 1
-         ORDER BY product_name"
-    );
-} else {
-    $stmt = $conn->prepare(
-        "SELECT * FROM products
-         WHERE category = ? AND is_active = 1
-         ORDER BY product_name"
-    );
+$conditions = ['is_active = 1'];
+$params = [];
+$types = '';
 
-    $stmt->bind_param("s", $category);
-    $stmt->execute();
-    $result = $stmt->get_result();
-    $stmt->close();
+if ($category !== 'all') {
+    $conditions[] = 'category = ?';
+    $params[] = $category;
+    $types .= 's';
 }
+
+if ($search !== '') {
+    $conditions[] = 'product_name LIKE ?';
+    $params[] = '%' . $search . '%';
+    $types .= 's';
+}
+
+$sql = "SELECT * FROM products WHERE " . implode(' AND ', $conditions) . " ORDER BY product_name";
+$stmt = $conn->prepare($sql);
+if (!empty($params)) {
+    $stmt->bind_param($types, ...$params);
+}
+$stmt->execute();
+$result = $stmt->get_result();
 
 $products = [];
 
@@ -39,7 +48,11 @@ while ($product = $result->fetch_assoc()) {
     $products[] = $product;
 }
 
+$stmt->close();
 $conn->close();
+
+$searchQuerySuffix = $search !== '' ? '&search=' . urlencode($search) : '';
+$searchQueryOnly = $search !== '' ? '?search=' . urlencode($search) : '';
 
 include 'includes/header.php';
 ?>
@@ -52,21 +65,65 @@ include 'includes/header.php';
     </h1>
 </div>
 
+<div class="menu-controls">
+    <form method="GET" action="menu.php" class="menu-search-form">
+        <input type="hidden" name="category" value="<?= sanitize($category) ?>">
+        <div class="menu-search-input-wrap">
+            <i class="fas fa-search"></i>
+            <input
+                type="text"
+                name="search"
+                value="<?= sanitize($search) ?>"
+                placeholder="Search coffee by name..."
+                maxlength="100"
+                aria-label="Search coffee by name"
+            >
+            <?php if ($search !== ''): ?>
+                <a href="menu.php<?= $category !== 'all' ? '?category=' . urlencode($category) : '' ?>"
+                   class="menu-search-clear"
+                   title="Clear search">
+                    <i class="fas fa-times"></i>
+                </a>
+            <?php endif; ?>
+        </div>
+        <button type="submit" class="menu-search-btn">
+            <i class="fas fa-search"></i> Search
+        </button>
+    </form>
+</div>
+
 <div class="category-filter">
-    <a href="menu.php"
+    <a href="menu.php<?= sanitize($searchQueryOnly) ?>"
        class="<?= $category === 'all' ? 'active' : '' ?>">All</a>
 
-    <a href="menu.php?category=hot"
+    <a href="menu.php?category=hot<?= sanitize($searchQuerySuffix) ?>"
        class="<?= $category === 'hot' ? 'active' : '' ?>">Hot</a>
 
-    <a href="menu.php?category=cold"
+    <a href="menu.php?category=cold<?= sanitize($searchQuerySuffix) ?>"
        class="<?= $category === 'cold' ? 'active' : '' ?>">Cold</a>
 
-    <a href="menu.php?category=frappe"
+    <a href="menu.php?category=frappe<?= sanitize($searchQuerySuffix) ?>"
        class="<?= $category === 'frappe' ? 'active' : '' ?>">Frappe</a>
 </div>
 
 <div class="product-grid">
+
+    <?php if (empty($products)): ?>
+        <div class="empty-menu-state">
+            <i class="fas fa-mug-hot"></i>
+            <h3>No drinks found</h3>
+            <p>
+                We couldn't find any products
+                <?php if ($search !== ''): ?>
+                    matching "<strong><?= sanitize($search) ?></strong>"
+                <?php endif; ?>
+                <?php if ($category !== 'all'): ?>
+                    in <strong><?= sanitize(ucfirst($category)) ?></strong>
+                <?php endif; ?>.
+            </p>
+            <a href="menu.php" class="btn-view">View All Drinks</a>
+        </div>
+    <?php else: ?>
 
     <?php foreach ($products as $product): ?>
 
@@ -99,6 +156,7 @@ include 'includes/header.php';
                 <a href="product.php?id=<?= (int) $product['product_id'] ?>"
                    class="btn-view">Details</a>
 
+                <?php if ((int)$product['stock'] > 0): ?>
                 <form method="POST"
                       action="cart.php"
                       class="add-cart-form menu-add-cart-form">
@@ -117,6 +175,11 @@ include 'includes/header.php';
                     </button>
 
                 </form>
+                <?php else: ?>
+                    <button type="button" class="btn-add btn-out-of-stock" disabled>
+                        Out of Stock
+                    </button>
+                <?php endif; ?>
 
             </div>
 
@@ -125,6 +188,8 @@ include 'includes/header.php';
     </div>
 
     <?php endforeach; ?>
+
+    <?php endif; ?>
 
 </div>
 
@@ -197,7 +262,7 @@ document.addEventListener('DOMContentLoaded', function() {
             cartOverlay.classList.add('active');
         }
 
-        return fetch('/SipHappens/cart-ajax.php?action=get_cart')
+        return fetch('cart-ajax.php?action=get_cart')
             .then(function(response) {
                 if (!response.ok) {
                     throw new Error('Unable to refresh cart items.');
@@ -210,7 +275,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     cartItems.innerHTML = html;
                 }
 
-                return fetch('/SipHappens/cart-ajax.php?action=get_total');
+                return fetch('cart-ajax.php?action=get_total');
             })
             .then(function(response) {
                 if (!response.ok) {
@@ -252,7 +317,7 @@ document.addEventListener('DOMContentLoaded', function() {
             button.disabled = true;
             button.textContent = 'Adding...';
 
-            fetch('/SipHappens/cart.php', {
+            fetch('cart.php', {
                 method: 'POST',
                 body: new FormData(form)
             })

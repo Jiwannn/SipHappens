@@ -3,8 +3,16 @@ $pageTitle = 'Orders';
 require_once __DIR__ . '/includes/admin_header.php';
 
 $conn = getConnection();
-$actionMsg = '';
-$actionErr = '';
+$actionMsg = $_SESSION['orders_action_msg'] ?? '';
+$actionErr = $_SESSION['orders_action_err'] ?? '';
+unset($_SESSION['orders_action_msg'], $_SESSION['orders_action_err']);
+
+$filter = $_GET['status'] ?? 'all';
+$allowedFilters = ['all', 'pending', 'processing', 'delivered', 'cancelled'];
+if (!in_array($filter, $allowedFilters, true)) {
+    $filter = 'all';
+}
+$redirectSuffix = $filter !== 'all' ? '?status=' . urlencode($filter) : '';
 
 /* ============ Handle status changes ============ */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -19,67 +27,72 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $actionErr = 'Invalid order.';
         } elseif (!in_array($newStatus, $allowed, true)) {
             $actionErr = 'Invalid status.';
-        } else {
-            $stmt = $conn->prepare("SELECT status FROM orders WHERE order_id = ?");
-            $stmt->bind_param("i", $orderId);
-            $stmt->execute();
-            $row = $stmt->get_result()->fetch_assoc();
-            $stmt->close();
-
-            $current = $row['status'] ?? null;
-
-            $validTransition =
-                ($current === 'pending'    && in_array($newStatus, ['processing', 'cancelled'], true)) ||
-                ($current === 'processing' && in_array($newStatus, ['delivered', 'cancelled'], true));
-
-            if (!$validTransition) {
-                $actionErr = "Cannot change a '{$current}' order to '{$newStatus}'.";
+        } elseif ($newStatus === 'cancelled') {
+            $cancelRes = cancelOrderAndRestock($conn, (int)$orderId, null, ['pending', 'processing']);
+            if ($cancelRes['success']) {
+                $actionMsg = $cancelRes['message'];
             } else {
+                $actionErr = $cancelRes['message'];
+            }
+        } else {
+            $inTransaction = false;
+            try {
                 $conn->begin_transaction();
-                try {
-                    $stmt = $conn->prepare("UPDATE orders SET status = ? WHERE order_id = ?");
-                    $stmt->bind_param("si", $newStatus, $orderId);
+                $inTransaction = true;
+
+                $stmt = $conn->prepare("SELECT status FROM orders WHERE order_id = ? FOR UPDATE");
+                $stmt->bind_param("i", $orderId);
+                $stmt->execute();
+                $row = $stmt->get_result()->fetch_assoc();
+                $stmt->close();
+
+                $current = $row['status'] ?? null;
+
+                $validTransition =
+                    ($current === 'pending'    && $newStatus === 'processing') ||
+                    ($current === 'processing' && $newStatus === 'delivered');
+
+                if (!$validTransition) {
+                    $conn->rollback();
+                    $inTransaction = false;
+                    $actionErr = $current !== null
+                        ? "Cannot change a '{$current}' order to '{$newStatus}'."
+                        : 'Order not found.';
+                } else {
+                    $stmt = $conn->prepare("UPDATE orders SET status = ?, customer_viewed = 0 WHERE order_id = ? AND status = ?");
+                    $stmt->bind_param("sis", $newStatus, $orderId, $current);
                     $stmt->execute();
+                    $affected = $stmt->affected_rows;
                     $stmt->close();
 
-                    if ($newStatus === 'cancelled') {
-                        $items = $conn->prepare(
-                            "SELECT product_id, quantity FROM order_items WHERE order_id = ?"
-                        );
-                        $items->bind_param("i", $orderId);
-                        $items->execute();
-                        $res = $items->get_result();
-
-                        $restock = $conn->prepare(
-                            "UPDATE products SET stock = stock + ? WHERE product_id = ?"
-                        );
-
-                        while ($it = $res->fetch_assoc()) {
-                            $restock->bind_param("ii", $it['quantity'], $it['product_id']);
-                            $restock->execute();
-                        }
-
-                        $restock->close();
-                        $items->close();
+                    if ($affected !== 1) {
+                        $conn->rollback();
+                        $inTransaction = false;
+                        $actionErr = 'Order status changed concurrently. Please refresh and try again.';
+                    } else {
+                        $conn->commit();
+                        $inTransaction = false;
+                        $actionMsg = "Order marked as '{$newStatus}'.";
                     }
-
-                    $conn->commit();
-                    $actionMsg = "Order marked as '{$newStatus}'.";
-                } catch (Throwable $e) {
-                    try { $conn->rollback(); } catch (Throwable $x) {}
-                    $actionErr = 'Failed to update order. Please try again.';
                 }
+            } catch (Throwable $e) {
+                if ($inTransaction) {
+                    try { $conn->rollback(); } catch (Throwable $x) {}
+                }
+                logError('Admin order update failed', $e->getMessage());
+                $actionErr = 'Failed to update order. Please try again.';
             }
         }
     }
+
+    $_SESSION['orders_action_msg'] = $actionMsg;
+    $_SESSION['orders_action_err'] = $actionErr;
+    $conn->close();
+    header('Location: orders.php' . $redirectSuffix);
+    exit();
 }
 
 /* ============ Filter & fetch ============ */
-$filter = $_GET['status'] ?? 'all';
-$allowedFilters = ['all', 'pending', 'processing', 'delivered', 'cancelled'];
-if (!in_array($filter, $allowedFilters, true)) {
-    $filter = 'all';
-}
 
 $baseSelect = "
     SELECT o.*,
@@ -148,14 +161,17 @@ if ($filter === 'all') {
             <td><?= date('M d, Y g:ia', strtotime($o['created_at'])) ?></td>
             <td>
                 <div class="action-btns">
+                <a href="../receipt.php?id=<?= (int)$o['order_id'] ?>&from=admin" class="btn-receipt-sm" title="View / Print Receipt">
+                    <i class="fas fa-receipt"></i> Receipt
+                </a>
                 <?php if ($o['status'] === 'pending'): ?>
-                    <form method="POST" style="display:inline;">
+                    <form method="POST" action="orders.php<?= sanitize($redirectSuffix) ?>" style="display:inline;">
                         <?= csrfField() ?>
                         <input type="hidden" name="order_id" value="<?= (int)$o['order_id'] ?>">
                         <input type="hidden" name="status" value="processing">
                         <button type="submit" class="btn-accept">Accept</button>
                     </form>
-                    <form method="POST" style="display:inline;"
+                    <form method="POST" action="orders.php<?= sanitize($redirectSuffix) ?>" style="display:inline;"
                           onsubmit="return confirm('Cancel this order? Items will be restocked.');">
                         <?= csrfField() ?>
                         <input type="hidden" name="order_id" value="<?= (int)$o['order_id'] ?>">
@@ -163,21 +179,19 @@ if ($filter === 'all') {
                         <button type="submit" class="btn-cancel">Cancel</button>
                     </form>
                 <?php elseif ($o['status'] === 'processing'): ?>
-                    <form method="POST" style="display:inline;">
+                    <form method="POST" action="orders.php<?= sanitize($redirectSuffix) ?>" style="display:inline;">
                         <?= csrfField() ?>
                         <input type="hidden" name="order_id" value="<?= (int)$o['order_id'] ?>">
                         <input type="hidden" name="status" value="delivered">
                         <button type="submit" class="btn-accept">Deliver</button>
                     </form>
-                    <form method="POST" style="display:inline;"
+                    <form method="POST" action="orders.php<?= sanitize($redirectSuffix) ?>" style="display:inline;"
                           onsubmit="return confirm('Cancel this order? Items will be restocked.');">
                         <?= csrfField() ?>
                         <input type="hidden" name="order_id" value="<?= (int)$o['order_id'] ?>">
                         <input type="hidden" name="status" value="cancelled">
                         <button type="submit" class="btn-cancel">Cancel</button>
                     </form>
-                <?php else: ?>
-                    <span style="color:var(--text-muted);font-size:0.8rem;">—</span>
                 <?php endif; ?>
                 </div>
             </td>

@@ -11,6 +11,7 @@ $cart = $_SESSION['cart'] ?? [];
 $error = '';
 $success = false;
 $placedOrderNumber = '';
+$placedOrderId = 0;
 
 $subtotal = 0;
 $tax = 0;
@@ -454,6 +455,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $success = true;
             $placedOrderNumber = $orderNumber;
+            $placedOrderId = (int)$orderId;
 
         } catch (Throwable $e) {
 
@@ -498,7 +500,16 @@ include 'includes/header.php';
                 <strong><?= sanitize($placedOrderNumber) ?></strong>
             </p>
             <p>Thank you for your purchase!</p>
-            <a href="menu.php" class="btn-primary">Continue Shopping</a>
+            <div class="order-success-actions">
+                <a href="receipt.php?id=<?= (int)$placedOrderId ?>" class="btn-confirm-action btn-confirm-secondary">
+                    <i class="fas fa-receipt"></i>
+                    <span>View / Print Receipt</span>
+                </a>
+                <a href="menu.php" class="btn-confirm-action btn-confirm-primary">
+                    <i class="fas fa-mug-hot"></i>
+                    <span>Continue Shopping</span>
+                </a>
+            </div>
         </div>
 
     <?php else: ?>

@@ -1,9 +1,21 @@
 <?php
 
-define('DB_HOST', 'localhost');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-define('DB_NAME', 'siphappens_db_test');
+date_default_timezone_set('Asia/Manila');
+
+// Load hosted overrides on non-local environments if present (keep local DB untouched)
+$hostedConfigFile = __DIR__ . '/database.hosted.php';
+$httpHost = strtolower($_SERVER['HTTP_HOST'] ?? 'localhost');
+$hostOnly = preg_replace('/:\d+$/', '', $httpHost);
+$isLocalHost = in_array($hostOnly, ['localhost', '127.0.0.1', '::1'], true) || PHP_SAPI === 'cli';
+
+if (!$isLocalHost && is_file($hostedConfigFile)) {
+    require_once $hostedConfigFile;
+}
+
+if (!defined('DB_HOST')) define('DB_HOST', 'localhost');
+if (!defined('DB_USER')) define('DB_USER', 'root');
+if (!defined('DB_PASS')) define('DB_PASS', '');
+if (!defined('DB_NAME')) define('DB_NAME', 'siphappens_db_test');
 
 function getConnection() {
     try {
@@ -11,6 +23,7 @@ function getConnection() {
 
         $conn = new mysqli(DB_HOST, DB_USER, DB_PASS, DB_NAME);
         $conn->set_charset("utf8mb4");
+        $conn->query("SET time_zone = '+08:00'");
 
         return $conn;
 
@@ -25,9 +38,8 @@ function getConnection() {
 if (session_status() === PHP_SESSION_NONE) {
 
     $isSecure = (
-        isset($_SERVER['HTTPS']) &&
-        $_SERVER['HTTPS'] !== 'off' &&
-        $_SERVER['HTTPS'] !== ''
+        (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' && $_SERVER['HTTPS'] !== '') ||
+        (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower($_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https')
     );
 
     session_set_cookie_params([

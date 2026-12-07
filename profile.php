@@ -8,11 +8,25 @@ $conn = getConnection();
 // ==========================================
 // HANDLE MARKING NOTIFICATIONS AS READ
 // ==========================================
-if (isset($_GET['read_notif']) && $_GET['read_notif'] == 1) {
-    markOrderNotificationsAsRead($_SESSION['user_id']);
-    header('Location: profile.php#order-history');
+if (isset($_GET['read_notif'])) {
+    $readParam = $_GET['read_notif'];
+    if ($readParam === 'all') {
+        markOrderNotificationsAsRead($_SESSION['user_id']);
+        header('Location: profile.php#order-history');
+    } else {
+        $notifOrderId = filter_var($readParam, FILTER_VALIDATE_INT);
+        if ($notifOrderId && $notifOrderId > 0) {
+            markOrderNotificationsAsRead($_SESSION['user_id'], $notifOrderId);
+            header('Location: profile.php?highlight=' . (int)$notifOrderId . '#order-' . (int)$notifOrderId);
+        } else {
+            markOrderNotificationsAsRead($_SESSION['user_id']);
+            header('Location: profile.php#order-history');
+        }
+    }
     exit();
 }
+
+$highlightOrderId = filter_var($_GET['highlight'] ?? 0, FILTER_VALIDATE_INT);
 
 $profileUserId = filter_var(
     $_GET['id'] ?? $_SESSION['user_id'],
@@ -26,8 +40,9 @@ if ($profileUserId === false || $profileUserId <= 0) {
 
 $isOwnProfile = ($profileUserId === (int)$_SESSION['user_id']);
 
-$message = '';
-$error = '';
+$message = $_SESSION['profile_msg'] ?? '';
+$error = $_SESSION['profile_err'] ?? '';
+unset($_SESSION['profile_msg'], $_SESSION['profile_err']);
 
 // Fetch profile information
 $stmt = $conn->prepare("
@@ -45,6 +60,34 @@ $stmt->close();
 if (!$viewedUser) {
     $conn->close();
     header('Location: index.php');
+    exit();
+}
+
+// Handle customer order cancellation (pending orders only)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isOwnProfile && isset($_POST['cancel_order'])) {
+    if (!verifyCsrfToken()) {
+        $_SESSION['profile_err'] = 'Invalid form submission. Please refresh the page and try again.';
+    } else {
+        $cancelOrderId = filter_var($_POST['order_id'] ?? 0, FILTER_VALIDATE_INT);
+        if (!$cancelOrderId || $cancelOrderId <= 0) {
+            $_SESSION['profile_err'] = 'Invalid order selected.';
+        } else {
+            $cancelResult = cancelOrderAndRestock(
+                $conn,
+                (int)$cancelOrderId,
+                (int)$_SESSION['user_id'],
+                ['pending']
+            );
+            if ($cancelResult['success']) {
+                $_SESSION['profile_msg'] = 'Your order has been cancelled and item stock was restored.';
+            } else {
+                $_SESSION['profile_err'] = $cancelResult['message'];
+            }
+        }
+    }
+
+    $conn->close();
+    header('Location: profile.php#order-history');
     exit();
 }
 
@@ -89,8 +132,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isOwnProfile) {
             } else {
 
                 // Check the actual file MIME type
-                $finfo = new finfo(FILEINFO_MIME_TYPE);
-                $fileType = $finfo->file($_FILES['profile_image']['tmp_name']);
+                $fileType = detectImageMimeType($_FILES['profile_image']['tmp_name']);
 
                 $allowedTypes = [
                     'image/jpeg' => 'jpg',
@@ -226,11 +268,11 @@ $orders = null;
 
 if ($isOwnProfile) {
     $stmt = $conn->prepare("
-        SELECT order_number, total_amount, status, created_at
+        SELECT order_id, order_number, total_amount, payment_method, status, created_at
         FROM orders
         WHERE user_id = ?
         ORDER BY created_at DESC
-        LIMIT 5
+        LIMIT 25
     ");
 
     $stmt->bind_param("i", $profileUserId);
@@ -276,9 +318,9 @@ include 'includes/header.php';
 
                 <div class="profile-avatar-preview">
                     <img
-                        src="<?= sanitize($profileImagePath) ?>"
+                        src="<?= sanitize(getUserAvatar($viewedUser['profile_image'] ?? '')) ?>"
                         alt="Profile Image"
-                        onerror="this.src='https://via.placeholder.com/150?text=User'"
+                        onerror="this.onerror=null;this.src='assets/default.png'"
                     >
                 </div>
 
@@ -346,9 +388,9 @@ include 'includes/header.php';
 
             <div class="profile-avatar-preview">
                 <img
-                    src="<?= sanitize($profileImagePath) ?>"
+                    src="<?= sanitize(getUserAvatar($viewedUser['profile_image'] ?? '')) ?>"
                     alt="Profile Image"
-                    onerror="this.src='https://via.placeholder.com/150?text=User'"
+                    onerror="this.onerror=null;this.src='assets/default.png'"
                 >
             </div>
 
@@ -419,22 +461,41 @@ include 'includes/header.php';
                         <tr>
                             <th>Order #</th>
                             <th>Total</th>
+                            <th>Payment</th>
                             <th>Status</th>
                             <th>Date</th>
+                            <th>Actions</th>
                         </tr>
                     </thead>
 
                     <tbody>
                         <?php while ($order = $orders->fetch_assoc()): ?>
-                        <tr>
+                        <tr id="order-<?= (int)$order['order_id'] ?>" class="<?= ($highlightOrderId && $highlightOrderId === (int)$order['order_id']) ? 'order-row-highlight' : '' ?>">
                             <td><?= sanitize($order['order_number']) ?></td>
                             <td><?= formatPrice($order['total_amount']) ?></td>
+                            <td><?= $order['payment_method'] === 'gcash' ? 'GCash' : 'COD' ?></td>
                             <td>
                                 <span class="status <?= sanitize($order['status']) ?>">
                                     <?= sanitize(ucfirst($order['status'])) ?>
                                 </span>
                             </td>
                             <td><?= date('M d, Y', strtotime($order['created_at'])) ?></td>
+                            <td>
+                                <div class="order-action-btns">
+                                    <a href="receipt.php?id=<?= (int)$order['order_id'] ?>" class="btn-receipt-sm">
+                                        <i class="fas fa-receipt"></i> Receipt
+                                    </a>
+                                    <?php if ($order['status'] === 'pending'): ?>
+                                        <form method="POST" action="profile.php#order-history" style="display:inline;" onsubmit="return confirm('Are you sure you want to cancel this pending order?');">
+                                            <?= csrfField() ?>
+                                            <input type="hidden" name="order_id" value="<?= (int)$order['order_id'] ?>">
+                                            <button type="submit" name="cancel_order" value="1" class="btn-cancel-sm">
+                                                Cancel
+                                            </button>
+                                        </form>
+                                    <?php endif; ?>
+                                </div>
+                            </td>
                         </tr>
                         <?php endwhile; ?>
                     </tbody>

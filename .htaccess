@@ -1,0 +1,13 @@
+# Prevent directory listing on Apache / InfinityFree
+Options -Indexes
+
+# Block direct HTTP access to sensitive file extensions
+<FilesMatch "\.(sql|log|md|ini)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
