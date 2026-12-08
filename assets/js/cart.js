@@ -31,10 +31,22 @@ document.addEventListener('DOMContentLoaded', () => {
     if (closeCartBtn) closeCartBtn.addEventListener('click', closeCart);
     if (cartOverlay) cartOverlay.addEventListener('click', closeCart);
 
+    function handleAuthRedirectResponse(response, data) {
+        if ((response.status === 401 || response.status === 403) && data && data.redirect) {
+            window.location.href = data.redirect;
+            return true;
+        }
+        return false;
+    }
+
     // Fetch cart items via PHP
     function loadCartItems() {
         fetch('cart-ajax.php?action=get_cart')
-            .then(response => {
+            .then(async response => {
+                if (response.status === 401 || response.status === 403) {
+                    const errData = await response.json().catch(() => null);
+                    if (handleAuthRedirectResponse(response, errData)) return null;
+                }
                 if (!response.ok) {
                     throw new Error('Failed to load cart items.');
                 }
@@ -42,6 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return response.text();
             })
             .then(html => {
+                if (html === null) return;
                 if (cartItemsContainer) {
                     cartItemsContainer.innerHTML = html;
                 }
@@ -109,14 +122,17 @@ document.addEventListener('DOMContentLoaded', () => {
             method: 'POST',
             body: formData
         })
-            .then(response => {
-                if (!response.ok) {
-                    throw new Error('Failed to remove cart item.');
+            .then(async response => {
+                const data = await response.json().catch(() => null);
+                if (handleAuthRedirectResponse(response, data)) return null;
+                if (!response.ok || !data) {
+                    throw new Error((data && data.message) || 'Failed to remove cart item.');
                 }
 
-                return response.json();
+                return data;
             })
             .then(data => {
+                if (!data) return;
                 if (data.status === 'success') {
                     loadCartItems();
                 } else {

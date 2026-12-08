@@ -46,7 +46,7 @@ unset($_SESSION['profile_msg'], $_SESSION['profile_err']);
 
 // Fetch profile information
 $stmt = $conn->prepare("
-    SELECT user_id, first_name, last_name, bio, profile_image, created_at
+    SELECT user_id, first_name, last_name, email, pending_email, email_verified, role, bio, profile_image, created_at
     FROM users
     WHERE user_id = ?
 ");
@@ -91,6 +91,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isOwnProfile && isset($_POST['canc
     exit();
 }
 
+// Handle resending pending email-change verification (for Owner or pending banner)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isOwnProfile && isset($_POST['resend_pending_email'])) {
+    if (!verifyCsrfToken()) {
+        $_SESSION['profile_err'] = 'Invalid form submission. Please refresh the page and try again.';
+    } elseif (empty($viewedUser['pending_email'])) {
+        $_SESSION['profile_err'] = 'No pending email change found.';
+    } else {
+        $fullName = trim($viewedUser['first_name'] . ' ' . $viewedUser['last_name']);
+        $res = createAndSendVerificationEmail(
+            $conn,
+            (int)$_SESSION['user_id'],
+            $viewedUser['pending_email'],
+            $fullName,
+            'email_change'
+        );
+        if ($res['success']) {
+            $_SESSION['profile_msg'] = 'Verification link resent to ' . $viewedUser['pending_email'] . '.';
+        } else {
+            $_SESSION['profile_err'] = $res['error'];
+        }
+    }
+
+    $conn->close();
+    header('Location: profile.php');
+    exit();
+}
+
 // Handle profile update
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isOwnProfile) {
 
@@ -102,15 +129,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isOwnProfile) {
         // Get submitted information
         $firstName = trim($_POST['first_name'] ?? '');
         $lastName = trim($_POST['last_name'] ?? '');
+        $submittedEmail = trim($_POST['email'] ?? $viewedUser['email']);
         $bio = trim($_POST['bio'] ?? '');
+        $emailChanged = (strcasecmp($submittedEmail, $viewedUser['email']) !== 0);
 
         // Validate text fields
-        if ($firstName === '' || $lastName === '') {
-            $error = 'First name and last name are required.';
-        } elseif (strlen($firstName) > 50 || strlen($lastName) > 50) {
-            $error = 'First name and last name must not exceed 50 characters.';
+        if ($firstName === '' || $lastName === '' || $submittedEmail === '') {
+            $error = 'First name, last name, and email address are required.';
+        } elseif (strlen($firstName) > 50 || strlen($lastName) > 50 || strlen($submittedEmail) > 100) {
+            $error = 'One or more fields exceed the allowed character limit.';
         } elseif (strlen($bio) > 500) {
             $error = 'Bio must not exceed 500 characters.';
+        } elseif ($emailChanged) {
+            $emailCheck = validateEmailAddress($submittedEmail);
+            if (!$emailCheck['valid']) {
+                $error = $emailCheck['error'];
+            }
+        }
+
+        if (empty($error) && $emailChanged) {
+            $dupStmt = $conn->prepare(
+                "SELECT user_id FROM users WHERE (email = ? OR pending_email = ?) AND user_id != ?"
+            );
+            $uid = (int)$_SESSION['user_id'];
+            $dupStmt->bind_param("ssi", $submittedEmail, $submittedEmail, $uid);
+            $dupStmt->execute();
+            $dupUser = $dupStmt->get_result()->fetch_assoc();
+            $dupStmt->close();
+
+            if ($dupUser) {
+                $error = 'That email address is already in use by another account.';
+            }
         }
 
         $profileImage = $viewedUser['profile_image'];
@@ -179,29 +228,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isOwnProfile) {
         // Update profile information
         if (empty($error)) {
 
-            $stmt = $conn->prepare("
-                UPDATE users
-                SET first_name = ?,
-                    last_name = ?,
-                    bio = ?,
-                    profile_image = ?
-                WHERE user_id = ?
-            ");
+            if ($emailChanged) {
+                $keepVerifiedForOwner = ($viewedUser['role'] === 'owner') ? 1 : 0;
+                $stmt = $conn->prepare("
+                    UPDATE users
+                    SET first_name = ?,
+                        last_name = ?,
+                        bio = ?,
+                        profile_image = ?,
+                        pending_email = ?,
+                        email_verified = ?
+                    WHERE user_id = ?
+                ");
 
-            $stmt->bind_param(
-                "ssssi",
-                $firstName,
-                $lastName,
-                $bio,
-                $profileImage,
-                $_SESSION['user_id']
-            );
+                $stmt->bind_param(
+                    "sssssii",
+                    $firstName,
+                    $lastName,
+                    $bio,
+                    $profileImage,
+                    $submittedEmail,
+                    $keepVerifiedForOwner,
+                    $_SESSION['user_id']
+                );
+            } else {
+                $stmt = $conn->prepare("
+                    UPDATE users
+                    SET first_name = ?,
+                        last_name = ?,
+                        bio = ?,
+                        profile_image = ?
+                    WHERE user_id = ?
+                ");
+
+                $stmt->bind_param(
+                    "ssssi",
+                    $firstName,
+                    $lastName,
+                    $bio,
+                    $profileImage,
+                    $_SESSION['user_id']
+                );
+            }
 
             if ($stmt->execute()) {
 
                 $_SESSION['user_name'] = $firstName;
-
-                $message = 'Profile updated successfully!';
 
                 // Delete old uploaded profile picture
                 $oldImage = $viewedUser['profile_image'];
@@ -225,6 +297,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isOwnProfile) {
                 $viewedUser['last_name'] = $lastName;
                 $viewedUser['bio'] = $bio;
                 $viewedUser['profile_image'] = $profileImage;
+
+                if ($emailChanged) {
+                    $viewedUser['pending_email'] = $submittedEmail;
+                    $fullName = trim($firstName . ' ' . $lastName);
+                    $mailRes = createAndSendVerificationEmail(
+                        $conn,
+                        (int)$_SESSION['user_id'],
+                        $submittedEmail,
+                        $fullName,
+                        'email_change'
+                    );
+
+                    if ($viewedUser['role'] !== 'owner') {
+                        if ($mailRes['success']) {
+                            $_SESSION['verify_notice'] = 'Please verify your new email address (' . $submittedEmail . ') to continue using your account.';
+                        } else {
+                            $_SESSION['verify_error'] = $mailRes['error'];
+                        }
+                        $stmt->close();
+                        $conn->close();
+                        header('Location: auth/verify_pending.php');
+                        exit();
+                    }
+
+                    $message = $mailRes['success']
+                        ? 'Profile updated. A verification link was sent to ' . $submittedEmail . ' (your email updates once verified).'
+                        : 'Profile saved, but the verification email could not be sent: ' . $mailRes['error'];
+                } else {
+                    $message = 'Profile updated successfully!';
+                }
 
             } else {
                 $error = 'Failed to update profile.';
@@ -312,6 +414,21 @@ include 'includes/header.php';
         <div class="profile-card">
             <h2><i class="fas fa-user-edit"></i> Edit Profile</h2>
 
+            <?php if (!empty($viewedUser['pending_email'])): ?>
+                <div class="alert alert-error" style="border-left: 4px solid var(--primary); background: rgba(230, 126, 34, 0.12); color: var(--text-main); margin-bottom: 16px;">
+                    <p style="margin: 0 0 8px;">
+                        <strong>Pending Email Verification:</strong>
+                        <?= sanitize($viewedUser['pending_email']) ?> is not verified yet. Your account will switch to this email once verified.
+                    </p>
+                    <form method="POST" style="margin: 0;">
+                        <?= csrfField() ?>
+                        <button type="submit" name="resend_pending_email" value="1" class="btn-receipt-sm">
+                            Resend Verification Email
+                        </button>
+                    </form>
+                </div>
+            <?php endif; ?>
+
             <form method="POST" class="profile-form" enctype="multipart/form-data">
 
                 <?= csrfField() ?>
@@ -362,6 +479,21 @@ include 'includes/header.php';
                         >
                         <label for="last_name">Last Name</label>
                     </div>
+                </div>
+
+                <div class="form-group">
+                    <input
+                        type="email"
+                        name="email"
+                        id="profile_email"
+                        value="<?= sanitize($viewedUser['email']) ?>"
+                        maxlength="100"
+                        required
+                    >
+                    <label for="profile_email">Email Address</label>
+                    <small style="color: var(--text-muted); display: block; margin-top: 4px;">
+                        Changing your email requires verifying the new address.
+                    </small>
                 </div>
 
                 <div class="form-group">

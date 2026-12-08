@@ -253,7 +253,7 @@ include 'includes/header.php';
                                 src="assets/<?= sanitize($userImage) ?>"
                                 class="user-list-avatar"
                                 alt="User profile image"
-                                onerror="this.src='https://via.placeholder.com/40?text=U'"
+                                onerror="this.onerror=null;this.src='assets/default.png'"
                             >
 
                             <span>
@@ -292,7 +292,7 @@ include 'includes/header.php';
                             src="assets/<?= sanitize($selectedUserImage) ?>"
                             class="user-list-avatar"
                             alt="User profile image"
-                            onerror="this.src='https://via.placeholder.com/40?text=U'"
+                            onerror="this.onerror=null;this.src='assets/default.png'"
                         >
 
                         <?= sanitize(

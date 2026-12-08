@@ -120,24 +120,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $actionErr = 'Stock must be 0 or greater.';
             } elseif ($hasPrice && ($newPrice === false || $newPrice <= 0)) {
                 $actionErr = 'Price must be greater than 0.';
-            } elseif ($hasStock && $hasPrice) {
-                $stmt = $conn->prepare("UPDATE products SET stock = ?, price = ? WHERE product_id = ?");
-                $stmt->bind_param("idi", $newStock, $newPrice, $productId);
-                $stmt->execute();
-                $stmt->close();
-                $actionMsg = 'Product updated.';
-            } elseif ($hasStock) {
-                $stmt = $conn->prepare("UPDATE products SET stock = ? WHERE product_id = ?");
-                $stmt->bind_param("ii", $newStock, $productId);
-                $stmt->execute();
-                $stmt->close();
-                $actionMsg = 'Product stock updated.';
-            } elseif ($hasPrice) {
-                $stmt = $conn->prepare("UPDATE products SET price = ? WHERE product_id = ?");
-                $stmt->bind_param("di", $newPrice, $productId);
-                $stmt->execute();
-                $stmt->close();
-                $actionMsg = 'Product price updated.';
+            } elseif ($hasPrice || $hasStock) {
+                $oldPrice = null;
+                if ($hasPrice) {
+                    $prevStmt = $conn->prepare("SELECT price FROM products WHERE product_id = ?");
+                    $prevStmt->bind_param("i", $productId);
+                    $prevStmt->execute();
+                    $prevRow = $prevStmt->get_result()->fetch_assoc();
+                    $prevStmt->close();
+                    if ($prevRow) {
+                        $oldPrice = (float)$prevRow['price'];
+                    }
+                }
+
+                if ($hasStock && $hasPrice) {
+                    $stmt = $conn->prepare("UPDATE products SET stock = ?, price = ? WHERE product_id = ?");
+                    $stmt->bind_param("idi", $newStock, $newPrice, $productId);
+                    $stmt->execute();
+                    $stmt->close();
+                    $actionMsg = 'Product updated.';
+                } elseif ($hasStock) {
+                    $stmt = $conn->prepare("UPDATE products SET stock = ? WHERE product_id = ?");
+                    $stmt->bind_param("ii", $newStock, $productId);
+                    $stmt->execute();
+                    $stmt->close();
+                    $actionMsg = 'Product stock updated.';
+                } elseif ($hasPrice) {
+                    $stmt = $conn->prepare("UPDATE products SET price = ? WHERE product_id = ?");
+                    $stmt->bind_param("di", $newPrice, $productId);
+                    $stmt->execute();
+                    $stmt->close();
+                    $actionMsg = 'Product price updated.';
+                }
+
+                // Preserve trg_product_price_history on hosts without MySQL triggers
+                if (
+                    $hasPrice &&
+                    $oldPrice !== null &&
+                    abs($oldPrice - (float)$newPrice) > 0.0001 &&
+                    !hasDatabaseTrigger($conn, 'trg_product_price_history')
+                ) {
+                    $histStmt = $conn->prepare(
+                        "INSERT INTO price_history (product_id, old_price, new_price, changed_at)
+                         VALUES (?, ?, ?, NOW())"
+                    );
+                    $newPriceFloat = (float)$newPrice;
+                    $histStmt->bind_param("idd", $productId, $oldPrice, $newPriceFloat);
+                    $histStmt->execute();
+                    $histStmt->close();
+                }
             }
         }
 

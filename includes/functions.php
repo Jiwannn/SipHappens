@@ -1,18 +1,183 @@
 <?php
 require_once __DIR__ . '/../config/database.php';
 
-/* ============ AUTHENTICATION ============ */
+/* ============ AUTHENTICATION & ACCOUNT STATUS ============ */
+
+function getAppRelativeUrl(string $pathFromRoot): string {
+    $prefix = '';
+    if (!is_file('auth/login.php') && is_file('../auth/login.php')) {
+        $prefix = '../';
+    }
+    return $prefix . ltrim($pathFromRoot, '/');
+}
+
+function isAjaxRequest(): bool {
+    if (isset($_POST['is_ajax'])) {
+        return true;
+    }
+    if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
+        return true;
+    }
+    $script = basename($_SERVER['PHP_SELF'] ?? '');
+    if (in_array($script, ['cart-ajax.php', 'session_status.php'], true)) {
+        return true;
+    }
+    $accept = $_SERVER['HTTP_ACCEPT'] ?? '';
+    return strpos($accept, 'application/json') !== false && strpos($accept, 'text/html') === false;
+}
+
+function destroyAuthenticatedSession(): void {
+    $_SESSION = [];
+
+    if (ini_get('session.use_cookies')) {
+        $params = session_get_cookie_params();
+        setcookie(
+            session_name(),
+            '',
+            time() - 42000,
+            $params['path'],
+            $params['domain'],
+            $params['secure'],
+            $params['httponly']
+        );
+    }
+
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_destroy();
+    }
+}
+
+function formatSuspensionMessage(?string $banReason = ''): string {
+    $reason = trim((string)$banReason);
+    $msg = 'Your account has been suspended.';
+    if ($reason !== '') {
+        $msg .= ' Reason: ' . $reason . '.';
+    }
+    $msg .= ' Please contact the site owner if you believe this is a mistake.';
+    return $msg;
+}
+
+function startFreshSessionWithSuspensionMessage(string $message, bool $isBanned = false, string $bannedEmail = ''): void {
+    destroyAuthenticatedSession();
+
+    if (session_status() === PHP_SESSION_NONE) {
+        $isSecure = (
+            (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' && $_SERVER['HTTPS'] !== '') ||
+            (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower($_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https')
+        );
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path' => '/',
+            'secure' => $isSecure,
+            'httponly' => true,
+            'samesite' => 'Lax'
+        ]);
+        session_start();
+        session_regenerate_id(true);
+    }
+
+    $_SESSION['auth_suspended_msg'] = $message;
+    $_SESSION['auth_suspended_flag'] = $isBanned ? 1 : 0;
+    if ($bannedEmail !== '') {
+        $_SESSION['auth_suspended_email'] = $bannedEmail;
+    }
+}
 
 function isLoggedIn() {
     return isset($_SESSION['user_id']);
 }
 
-function requireLogin() {
+function getAuthenticatedAccountState(): ?array {
     if (!isLoggedIn()) {
-        $loginUrl = is_file('auth/login.php')
-            ? 'auth/login.php'
-            : (is_file('../auth/login.php') ? '../auth/login.php' : 'auth/login.php');
+        return null;
+    }
+
+    $conn = getConnection();
+    $stmt = $conn->prepare(
+        "SELECT user_id, first_name, last_name, email, pending_email, role, is_banned, ban_reason, session_version, email_verified
+         FROM users
+         WHERE user_id = ?"
+    );
+    $uid = (int)$_SESSION['user_id'];
+    $stmt->bind_param("i", $uid);
+    $stmt->execute();
+    $user = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    $conn->close();
+
+    return $user ?: null;
+}
+
+function requireLogin(bool $allowUnverified = false) {
+    if (!isLoggedIn()) {
+        $loginUrl = getAppRelativeUrl('auth/login.php');
+        if (isAjaxRequest()) {
+            http_response_code(401);
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode([
+                'status' => 'logged_out',
+                'logged_in' => false,
+                'message' => 'Please sign in to continue.',
+                'redirect' => $loginUrl
+            ]);
+            exit();
+        }
         header('Location: ' . $loginUrl);
+        exit();
+    }
+
+    $account = getAuthenticatedAccountState();
+    $sessionVersionMismatch = $account && isset($_SESSION['session_version'])
+        && (int)$account['session_version'] !== (int)$_SESSION['session_version'];
+
+    if (!$account || (int)$account['is_banned'] === 1 || $sessionVersionMismatch) {
+        $isBanned = $account && (int)$account['is_banned'] === 1;
+        $msg = $isBanned
+            ? formatSuspensionMessage($account['ban_reason'] ?? '')
+            : 'Your session is no longer valid. Please sign in again.';
+
+        startFreshSessionWithSuspensionMessage($msg, $isBanned, $isBanned ? ($account['email'] ?? '') : '');
+
+        $redirectUrl = getAppRelativeUrl($isBanned ? 'auth/login.php?suspended=1' : 'auth/login.php');
+        if (isAjaxRequest()) {
+            http_response_code(401);
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode([
+                'status' => $isBanned ? 'banned' : 'logged_out',
+                'logged_in' => false,
+                'message' => $msg,
+                'redirect' => $redirectUrl
+            ]);
+            exit();
+        }
+
+        header('Location: ' . $redirectUrl);
+        exit();
+    }
+
+    $isAccountVerified = ((int)$account['email_verified'] === 1 || $account['role'] === 'owner');
+
+    // Keep session metadata synchronized; never grant Admin/Owner session flags while unverified
+    $_SESSION['user_name'] = $account['first_name'];
+    $_SESSION['session_version'] = (int)$account['session_version'];
+    $_SESSION['is_admin'] = $isAccountVerified && in_array($account['role'], ['admin', 'owner'], true);
+    $_SESSION['is_owner'] = $isAccountVerified && ($account['role'] === 'owner');
+
+    if (!$allowUnverified && !$isAccountVerified) {
+        $verifyUrl = getAppRelativeUrl('auth/verify_pending.php');
+        if (isAjaxRequest()) {
+            http_response_code(403);
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode([
+                'status' => 'unverified',
+                'logged_in' => true,
+                'message' => 'Please verify your email address before continuing.',
+                'redirect' => $verifyUrl
+            ]);
+            exit();
+        }
+
+        header('Location: ' . $verifyUrl);
         exit();
     }
 }
@@ -25,7 +190,7 @@ function getCurrentUser() {
     $conn = getConnection();
 
     $stmt = $conn->prepare(
-        "SELECT * FROM users WHERE user_id = ?"
+        "SELECT * FROM users WHERE user_id = ? AND is_banned = 0"
     );
 
     $stmt->bind_param("i", $_SESSION['user_id']);
@@ -59,7 +224,7 @@ function getCurrentUserRole() {
     $conn = getConnection();
 
     $stmt = $conn->prepare(
-        "SELECT role FROM users WHERE user_id = ?"
+        "SELECT role, is_banned, email_verified, session_version FROM users WHERE user_id = ?"
     );
 
     $stmt->bind_param("i", $_SESSION['user_id']);
@@ -71,7 +236,12 @@ function getCurrentUserRole() {
     $stmt->close();
     $conn->close();
 
-    if (!$row) {
+    if (
+        !$row ||
+        (int)$row['is_banned'] === 1 ||
+        ((int)$row['email_verified'] === 0 && $row['role'] !== 'owner') ||
+        (isset($_SESSION['session_version']) && (int)$row['session_version'] !== (int)$_SESSION['session_version'])
+    ) {
         unset(
             $_SESSION['is_admin'],
             $_SESSION['is_owner']
@@ -256,6 +426,27 @@ function detectImageMimeType($filePath) {
     }
     $info = @getimagesize($filePath);
     return is_array($info) && !empty($info['mime']) ? $info['mime'] : '';
+}
+
+/**
+ * Check whether a named MySQL trigger exists in the active database.
+ * Used to preserve trigger side-effects on hosts that disallow TRIGGER privileges.
+ */
+function hasDatabaseTrigger(mysqli $conn, string $triggerName): bool {
+    try {
+        $stmt = $conn->prepare(
+            "SELECT COUNT(*) AS n
+             FROM information_schema.TRIGGERS
+             WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = ?"
+        );
+        $stmt->bind_param("s", $triggerName);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return ((int)($row['n'] ?? 0)) > 0;
+    } catch (Throwable $e) {
+        return false;
+    }
 }
 
 /**
@@ -446,5 +637,165 @@ function logError($message, $context = '') {
     $entry .= PHP_EOL;
 
     @error_log($entry, 3, $logFile);
+}
+
+/* ============ EMAIL VALIDATION & VERIFICATION ============ */
+
+/**
+ * Validate email syntax, reject disposable domains, and check domain DNS/MX records
+ * (with graceful fallback if DNS checks are unavailable on shared hosting).
+ */
+function validateEmailAddress(string $email): array {
+    $email = trim($email);
+
+    if ($email === '' || strlen($email) > 100 || preg_match('/\s/', $email)) {
+        return ['valid' => false, 'error' => 'Please enter a valid email address (max 100 characters).'];
+    }
+
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        return ['valid' => false, 'error' => 'Please enter a valid email address format.'];
+    }
+
+    $atPos = strrpos($email, '@');
+    if ($atPos === false) {
+        return ['valid' => false, 'error' => 'Please enter a valid email address.'];
+    }
+
+    $domain = strtolower(substr($email, $atPos + 1));
+    if (function_exists('idn_to_ascii') && defined('INTL_IDNA_VARIANT_UTS46')) {
+        $asciiDomain = @idn_to_ascii($domain, 0, INTL_IDNA_VARIANT_UTS46);
+        if (is_string($asciiDomain) && $asciiDomain !== '') {
+            $domain = strtolower($asciiDomain);
+        }
+    }
+
+    if (
+        $domain === '' ||
+        strpos($domain, '.') === false ||
+        !filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
+    ) {
+        return ['valid' => false, 'error' => 'Please enter a valid email domain.'];
+    }
+
+    // Reject reserved/local TLDs
+    $blockedTlds = ['local', 'localhost', 'test', 'invalid', 'example', 'lan', 'internal'];
+    $parts = explode('.', $domain);
+    $tld = end($parts);
+    if (in_array($tld, $blockedTlds, true) || in_array($domain, ['example.com', 'example.org', 'example.net'], true)) {
+        return ['valid' => false, 'error' => 'Please use a real, reachable email address.'];
+    }
+
+    // Reject common disposable/temporary email providers
+    $disposableDomains = [
+        'mailinator.com', 'guerrillamail.com', 'guerrillamail.org', 'guerrillamail.net',
+        '10minutemail.com', '10minutemail.net', 'tempmail.com', 'temp-mail.org',
+        'throwawaymail.com', 'yopmail.com', 'yopmail.fr', 'trashmail.com',
+        'fakeinbox.com', 'getnada.com', 'dispostable.com', 'sharklasers.com',
+        'grr.la', 'maildrop.cc', 'mintemail.com', 'mohmal.com',
+        'emailondeck.com', 'burnermail.io', 'tempail.com', 'spamgourmet.com',
+        'mailnesia.com', 'mytemp.email', 'tempr.email', 'dropmail.me'
+    ];
+    foreach ($disposableDomains as $disposable) {
+        if ($domain === $disposable || substr($domain, -strlen('.' . $disposable)) === '.' . $disposable) {
+            return ['valid' => false, 'error' => 'Disposable or temporary email addresses are not allowed.'];
+        }
+    }
+
+    // Check domain existence and MX records when DNS resolution is available
+    if (function_exists('checkdnsrr')) {
+        $hasMx = @checkdnsrr($domain, 'MX');
+        if (!$hasMx) {
+            $hasAorAaaa = @checkdnsrr($domain, 'A') || @checkdnsrr($domain, 'AAAA');
+            // Verify DNS resolution actually works in this hosting environment before rejecting
+            $dnsAvailable = @checkdnsrr('gmail.com', 'MX');
+            if ($dnsAvailable) {
+                if (!$hasAorAaaa) {
+                    return ['valid' => false, 'error' => 'The email domain does not appear to exist. Please check your email address.'];
+                }
+                return ['valid' => false, 'error' => 'This email domain does not have valid mail (MX) records to receive verification emails.'];
+            }
+        }
+    }
+
+    return ['valid' => true, 'error' => ''];
+}
+
+/**
+ * Generate a single-use, expiring verification token (hashed at rest) and send it.
+ * Enforces a 60-second cooldown between verification emails per account.
+ */
+function createAndSendVerificationEmail(
+    mysqli $conn,
+    int $userId,
+    string $targetEmail,
+    string $recipientName,
+    string $purpose = 'registration',
+    int $cooldownSeconds = 60
+): array {
+    require_once __DIR__ . '/mailer.php';
+
+    // Check resend cooldown from DB
+    $coolStmt = $conn->prepare(
+        "SELECT TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age_sec
+         FROM email_verifications
+         WHERE user_id = ?
+         ORDER BY verification_id DESC
+         LIMIT 1"
+    );
+    $coolStmt->bind_param("i", $userId);
+    $coolStmt->execute();
+    $coolRow = $coolStmt->get_result()->fetch_assoc();
+    $coolStmt->close();
+
+    if ($coolRow && $coolRow['age_sec'] !== null && (int)$coolRow['age_sec'] < $cooldownSeconds) {
+        $remaining = $cooldownSeconds - (int)$coolRow['age_sec'];
+        return [
+            'success' => false,
+            'cooldown' => $remaining,
+            'error' => "Please wait {$remaining} seconds before requesting another verification email."
+        ];
+    }
+
+    $plainToken = bin2hex(random_bytes(32));
+    $tokenHash = hash('sha256', $plainToken);
+
+    // Invalidate previous unused verification tokens for this user
+    $invStmt = $conn->prepare(
+        "UPDATE email_verifications
+         SET used_at = NOW()
+         WHERE user_id = ? AND used_at IS NULL"
+    );
+    $invStmt->bind_param("i", $userId);
+    $invStmt->execute();
+    $invStmt->close();
+
+    $insStmt = $conn->prepare(
+        "INSERT INTO email_verifications (user_id, email, token_hash, purpose, expires_at)
+         VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 24 HOUR))"
+    );
+    $insStmt->bind_param("isss", $userId, $targetEmail, $tokenHash, $purpose);
+    $insStmt->execute();
+    $verificationId = (int)$insStmt->insert_id;
+    $insStmt->close();
+
+    $verifyUrl = buildAppBaseUrl() . '/auth/verify_email.php?token=' . urlencode($plainToken);
+    $sendResult = sendVerificationEmail($targetEmail, $recipientName, $verifyUrl, $purpose);
+
+    if (!$sendResult['success']) {
+        // Do not leave a failed-to-send token consuming cooldown indefinitely if delivery failed due to missing config
+        if (!isMailConfigured()) {
+            $delStmt = $conn->prepare("DELETE FROM email_verifications WHERE verification_id = ?");
+            $delStmt->bind_param("i", $verificationId);
+            $delStmt->execute();
+            $delStmt->close();
+        }
+        return [
+            'success' => false,
+            'cooldown' => 0,
+            'error' => $sendResult['error']
+        ];
+    }
+
+    return ['success' => true, 'cooldown' => $cooldownSeconds, 'error' => ''];
 }
 ?>

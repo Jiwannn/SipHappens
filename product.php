@@ -379,14 +379,20 @@ document.getElementById('addToCartForm').addEventListener('submit', function(e) 
         method: 'POST',
         body: formData
     })
-    .then(response => {
-        if (!response.ok) {
-            throw new Error('Request failed.');
+    .then(async response => {
+        const data = await response.json().catch(() => null);
+        if ((response.status === 401 || response.status === 403) && data && data.redirect) {
+            window.location.href = data.redirect;
+            return null;
+        }
+        if (!response.ok || !data) {
+            throw new Error((data && data.message) || 'Request failed.');
         }
 
-        return response.json();
+        return data;
     })
     .then(data => {
+        if (!data) return;
         if (data.status !== 'success') {
             throw new Error(data.message || 'Unable to add item to cart.');
         }

@@ -16,6 +16,7 @@ assets/post_*.png
 
 # Hosted credentials (keep private)
 config/database.hosted.php
+config/mail.php
 
 # System files
 .DS_Store

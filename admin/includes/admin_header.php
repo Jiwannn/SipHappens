@@ -14,6 +14,7 @@ requireAdmin();
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.2.1/css/all.min.css">
     <link rel="stylesheet" href="../assets/css/style.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/style.css') ?: 1 ?>">
 </head>
-<body class="admin-body">
+<body class="admin-body" data-base-url="../">
+<script src="../assets/js/session-guard.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/session-guard.js') ?: 1 ?>"></script>
 <?php include __DIR__ . '/admin_sidebar.php'; ?>
 <main class="admin-main">

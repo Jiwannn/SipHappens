@@ -102,7 +102,9 @@ include 'includes/header.php';
             <div class="contact-item">
                 <i class="fas fa-envelope"></i>
                 <h3>Email Us</h3>
-                <p>info@siphappens.com</p>
+                <p>
+                    <a href="mailto:siphappens.online@gmail.com" style="color: inherit; text-decoration: underline;">siphappens.online@gmail.com</a>
+                </p>
             </div>
         </div>
     </div>

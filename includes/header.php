@@ -68,7 +68,7 @@ $orderNotifications = count($recentOrderUpdates);
         }
     </style>
 </head>
-<body>
+<body data-base-url="<?= htmlspecialchars($baseUrl ?? '', ENT_QUOTES, 'UTF-8') ?>">
     <header>
         <div class="logo">
             <a href="<?= $baseUrl ?? '' ?>index.php">
@@ -217,6 +217,7 @@ $orderNotifications = count($recentOrderUpdates);
     </div>
 
     <script src="<?= $baseUrl ?? '' ?>assets/js/cart.js?v=<?= @filemtime(__DIR__ . '/../assets/js/cart.js') ?: 1 ?>"></script>
+    <script src="<?= $baseUrl ?? '' ?>assets/js/session-guard.js?v=<?= @filemtime(__DIR__ . '/../assets/js/session-guard.js') ?: 1 ?>"></script>
 
     <script>
     document.addEventListener('DOMContentLoaded', function() {

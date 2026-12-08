@@ -7,6 +7,7 @@ if (isLoggedIn()) {
 }
 
 $error = '';
+$showRecoveryHint = false;
 
 $firstName = '';
 $lastName  = '';
@@ -60,9 +61,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
     ) {
         $error = 'Please fill in all fields.';
     } elseif (
-        strlen($firstName) > 100 ||
-        strlen($lastName) > 100 ||
-        strlen($email) > 255
+        strlen($firstName) > 50 ||
+        strlen($lastName) > 50 ||
+        strlen($email) > 100
     ) {
         $error = 'One or more fields are too long.';
     } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -76,6 +77,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
     } elseif ($role === 'admin' && strlen($adminCode) > 128) {
         $error = 'Invalid admin invite code.';
     } else {
+        $emailCheck = validateEmailAddress($email);
+        if (!$emailCheck['valid']) {
+            $error = $emailCheck['error'];
+        }
+    }
+
+    if ($error === '') {
         $conn = getConnection();
 
         $transactionStarted = false;
@@ -88,22 +96,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
             $conn->begin_transaction();
             $transactionStarted = true;
 
-            // Check whether the email is already registered.
+            // Check whether the email is already registered or pending on another account.
             $stmt = $conn->prepare(
-                "SELECT user_id
+                "SELECT user_id, first_name, last_name, email, password_hash, role, is_banned, email_verified, session_version
                  FROM users
-                 WHERE email = ?
+                 WHERE email = ? OR pending_email = ?
                  FOR UPDATE"
             );
 
-            $stmt->bind_param("s", $email);
+            $stmt->bind_param("ss", $email, $email);
             $stmt->execute();
 
             $existingUser = $stmt->get_result()->fetch_assoc();
             $stmt->close();
 
             if ($existingUser) {
-                throw new RuntimeException('EMAIL_EXISTS');
+                // Safe recovery path for an existing unverified account when the owner proves password ownership
+                if (
+                    (int)($existingUser['is_banned'] ?? 0) === 0 &&
+                    (int)($existingUser['email_verified'] ?? 1) === 0 &&
+                    ($existingUser['role'] ?? 'customer') !== 'owner' &&
+                    strcasecmp($existingUser['email'], $email) === 0 &&
+                    password_verify($password, $existingUser['password_hash'])
+                ) {
+                    $conn->commit();
+                    $transactionStarted = false;
+
+                    session_regenerate_id(true);
+                    $_SESSION['user_id']         = (int)$existingUser['user_id'];
+                    $_SESSION['user_name']       = $existingUser['first_name'];
+                    $_SESSION['is_admin']        = false;
+                    $_SESSION['is_owner']        = false;
+                    $_SESSION['session_version'] = (int)($existingUser['session_version'] ?? 1);
+                    unset($_SESSION['csrf_token']);
+
+                    $fullName = trim($existingUser['first_name'] . ' ' . $existingUser['last_name']);
+                    $sendRes = createAndSendVerificationEmail($conn, (int)$existingUser['user_id'], $existingUser['email'], $fullName, 'registration');
+                    if ($sendRes['success']) {
+                        $_SESSION['verify_notice'] = 'Your account is awaiting verification. We sent a new verification link to your email address.';
+                    } else {
+                        $_SESSION['verify_error'] = $sendRes['error'];
+                    }
+
+                    $conn->close();
+                    header('Location: verify_pending.php');
+                    exit();
+                }
+
+                // Neutral rejection avoids revealing account existence, verification, or ban status
+                throw new RuntimeException('ACCOUNT_UNAVAILABLE');
             }
 
             $codeId = null;
@@ -150,26 +191,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
                 throw new RuntimeException('PASSWORD_HASH_FAILED');
             }
 
+            // All newly registered accounts (both customer and invite-redeemed admin) require email verification.
+            $emailVerified = 0;
+
             // Create the account.
             $stmt = $conn->prepare(
                 "INSERT INTO users
-                    (first_name, last_name, email, password_hash, role)
-                 VALUES (?, ?, ?, ?, ?)"
+                    (first_name, last_name, email, password_hash, role, email_verified, session_version)
+                 VALUES (?, ?, ?, ?, ?, ?, 1)"
             );
 
             $stmt->bind_param(
-                "sssss",
+                "sssssi",
                 $firstName,
                 $lastName,
                 $email,
                 $passwordHash,
-                $role
+                $role,
+                $emailVerified
             );
 
             $stmt->execute();
 
             $newUserId = (int)$stmt->insert_id;
             $stmt->close();
+
+            // Preserve trg_user_registration_log on hosts without MySQL triggers
+            if (!hasDatabaseTrigger($conn, 'trg_user_registration_log')) {
+                $logDesc = 'New user registered: ' . $firstName . ' ' . $lastName . ' (' . $email . ')';
+                $logStmt = $conn->prepare(
+                    "INSERT INTO activity_log (user_id, action_type, description, created_at)
+                     VALUES (?, 'USER_REGISTERED', ?, NOW())"
+                );
+                $logStmt->bind_param("is", $newUserId, $logDesc);
+                $logStmt->execute();
+                $logStmt->close();
+            }
 
             /*
              * Redeem the invitation.
@@ -210,18 +267,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
             $conn->commit();
             $transactionStarted = false;
 
-            // Log in the newly registered user.
+            // Log in the newly registered user into a restricted unverified session until email is verified.
             session_regenerate_id(true);
 
-            $_SESSION['user_id']   = $newUserId;
-            $_SESSION['user_name'] = $firstName;
-            $_SESSION['is_admin']  = ($role === 'admin');
+            $_SESSION['user_id']         = $newUserId;
+            $_SESSION['user_name']       = $firstName;
+            $_SESSION['is_admin']        = false;
+            $_SESSION['is_owner']        = false;
+            $_SESSION['session_version'] = 1;
 
             unset($_SESSION['csrf_token']);
 
+            $fullName = trim($firstName . ' ' . $lastName);
+            $sendRes = createAndSendVerificationEmail($conn, $newUserId, $email, $fullName, 'registration');
+            if ($sendRes['success']) {
+                $_SESSION['verify_notice'] = 'We sent a verification link to your email address. Please check your inbox (and spam folder) to verify your account.';
+            } else {
+                $_SESSION['verify_error'] = $sendRes['error'];
+            }
             $conn->close();
-
-            header('Location: ../index.php');
+            header('Location: verify_pending.php');
             exit();
 
         } catch (Throwable $e) {
@@ -230,8 +295,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
                 $transactionStarted = false;
             }
 
-            if ($e->getMessage() === 'EMAIL_EXISTS') {
-                $error = 'Email already registered.';
+            if ($e->getMessage() === 'ACCOUNT_UNAVAILABLE') {
+                $error = 'We could not complete registration with that email address.';
+                $showRecoveryHint = true;
             } elseif ($e->getMessage() === 'INVALID_INVITE') {
                 $error = 'Invalid, expired, or already-used admin invite code.';
             } else {
@@ -270,10 +336,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
             <?php if ($error): ?>
                 <div class="alert alert-error">
                     <?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?>
+                    <?php if ($showRecoveryHint): ?>
+                        <div style="margin-top: 8px; font-size: 0.86rem;">
+                            Already started registering?
+                            <a href="login.php" style="color: var(--primary); text-decoration: underline;">Sign in</a>
+                            or
+                            <a href="resend_verification.php" style="color: var(--primary); text-decoration: underline;">resend verification email</a>.
+                        </div>
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
 
-            <form method="POST" class="auth-form">
+            <form method="POST" class="auth-form" id="registerForm">
 
                 <?= csrfField() ?>
 
@@ -310,12 +384,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
                         type="email"
                         name="email"
                         id="email"
-                        maxlength="255"
+                        maxlength="100"
                         value="<?= htmlspecialchars($email, ENT_QUOTES, 'UTF-8') ?>"
                         placeholder=" "
                         required
                     >
                     <label for="email">Email Address</label>
+                    <small id="emailClientError" style="color: var(--error); display: none; margin-top: 4px;"></small>
                 </div>
 
                 <div class="form-group">
@@ -394,12 +469,58 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
         var roleSelect = document.getElementById('roleSelect');
         var group = document.getElementById('adminCodeGroup');
         var input = document.getElementById('admin_code');
+        var form = document.getElementById('registerForm');
+        var emailInput = document.getElementById('email');
+        var emailErr = document.getElementById('emailClientError');
+        var disposable = [
+            'mailinator.com', 'guerrillamail.com', 'guerrillamail.org', 'guerrillamail.net',
+            '10minutemail.com', '10minutemail.net', 'tempmail.com', 'temp-mail.org',
+            'throwawaymail.com', 'yopmail.com', 'yopmail.fr', 'trashmail.com',
+            'fakeinbox.com', 'getnada.com', 'dispostable.com', 'sharklasers.com',
+            'grr.la', 'maildrop.cc', 'mintemail.com', 'mohmal.com',
+            'emailondeck.com', 'burnermail.io', 'tempail.com', 'spamgourmet.com'
+        ];
 
         function toggle() {
             var isAdmin = roleSelect.value === 'admin';
 
             group.style.display = isAdmin ? 'block' : 'none';
             input.required = isAdmin;
+        }
+
+        function validateClientEmail() {
+            if (!emailInput || !emailErr) return true;
+            var val = emailInput.value.trim();
+            var re = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+            emailErr.style.display = 'none';
+            emailErr.textContent = '';
+
+            if (!re.test(val)) {
+                emailErr.textContent = 'Please enter a valid email address.';
+                emailErr.style.display = 'block';
+                return false;
+            }
+            var domain = val.split('@').pop().toLowerCase();
+            for (var i = 0; i < disposable.length; i++) {
+                if (domain === disposable[i] || domain.endsWith('.' + disposable[i])) {
+                    emailErr.textContent = 'Disposable or temporary email addresses are not allowed.';
+                    emailErr.style.display = 'block';
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        if (emailInput) {
+            emailInput.addEventListener('blur', validateClientEmail);
+        }
+        if (form) {
+            form.addEventListener('submit', function (e) {
+                if (!validateClientEmail()) {
+                    e.preventDefault();
+                    emailInput.focus();
+                }
+            });
         }
 
         roleSelect.addEventListener('change', toggle);

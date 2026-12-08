@@ -335,6 +335,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     );
                 }
 
+                if ((response.status === 401 || response.status === 403) && data && data.redirect) {
+                    window.location.href = data.redirect;
+                    return null;
+                }
+
                 if (!response.ok || data.status !== 'success') {
                     throw new Error(
                         data.message || 'Request failed. HTTP ' + response.status
@@ -344,6 +349,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 return data;
             })
             .then(function(data) {
+                if (!data) return;
 
                 button.textContent = 'Added ✓';
 

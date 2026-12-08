@@ -23,7 +23,11 @@ function getConnection() {
 
         $conn = new mysqli(DB_HOST, DB_USER, DB_PASS, DB_NAME);
         $conn->set_charset("utf8mb4");
-        $conn->query("SET time_zone = '+08:00'");
+        try {
+            $conn->query("SET time_zone = '+08:00'");
+        } catch (mysqli_sql_exception $tzError) {
+            // Non-fatal fallback if host restricts session time_zone
+        }
 
         return $conn;
 

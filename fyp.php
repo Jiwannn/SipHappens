@@ -596,7 +596,7 @@ include 'includes/header.php';
         <div class="fb-composer-top">
             <img
                 src="assets/<?= sanitize($currentUser['profile_image']) ?>"
-                onerror="this.src='https://via.placeholder.com/40'"
+                onerror="this.onerror=null;this.src='assets/default.png'"
                 alt="Your profile picture"
             >
 
@@ -683,7 +683,7 @@ include 'includes/header.php';
                     <div class="fb-post-header">
                         <img
                             src="assets/<?= sanitize($post['profile_image']) ?>"
-                            onerror="this.src='https://via.placeholder.com/40'"
+                            onerror="this.onerror=null;this.src='assets/default.png'"
                             alt="Profile picture"
                         >
 
@@ -784,7 +784,7 @@ include 'includes/header.php';
                                     <div class="fb-comment">
                                         <img
                                             src="assets/<?= sanitize($c['profile_image']) ?>"
-                                            onerror="this.src='https://via.placeholder.com/32'"
+                                            onerror="this.onerror=null;this.src='assets/default.png'"
                                             alt="Commenter's profile picture"
                                         >
 
@@ -891,7 +891,7 @@ include 'includes/header.php';
                                                 <div class="fb-comment" style="margin-top: 8px;">
                                                     <img
                                                         src="assets/<?= sanitize($r['profile_image']) ?>"
-                                                        onerror="this.src='https://via.placeholder.com/32'"
+                                                        onerror="this.onerror=null;this.src='assets/default.png'"
                                                         alt="Reply profile picture"
                                                     >
 
@@ -931,7 +931,7 @@ include 'includes/header.php';
 
                             <img
                                 src="assets/<?= sanitize($currentUser['profile_image']) ?>"
-                                onerror="this.src='https://via.placeholder.com/32'"
+                                onerror="this.onerror=null;this.src='assets/default.png'"
                                 alt="Your profile picture"
                             >
 
