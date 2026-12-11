@@ -5,7 +5,7 @@ requireLogin();
 $pageTitle = 'Your Cart';
 $baseUrl = '';
 
-$cart = $_SESSION['cart'] ?? [];
+$cart = getUserCart();
 $subtotal = 0;
 foreach ($cart as $key => $item) {
     // Fallback for old cart items without toppings

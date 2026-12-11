@@ -6,7 +6,7 @@ $pageTitle = 'Checkout';
 $baseUrl = '';
 $conn = getConnection();
 
-$cart = $_SESSION['cart'] ?? [];
+$cart = getUserCart($conn);
 
 $error = '';
 $success = false;
@@ -29,7 +29,7 @@ $email = $defaultEmail;
 $phone = '';
 $address = '';
 $city = '';
-$zip = '';
+$zip = '8000';
 $notes = '';
 $paymentMethod = '';
 
@@ -178,7 +178,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $phone = trim($_POST['phone'] ?? '');
     $address = trim($_POST['address'] ?? '');
     $city = trim($_POST['city'] ?? '');
-    $zip = trim($_POST['zip'] ?? '');
+    $zip = '8000';
     $notes = trim($_POST['notes'] ?? '');
     $paymentMethod = $_POST['payment_method'] ?? '';
 
@@ -210,8 +210,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         empty($email) ||
         empty($phone) ||
         empty($address) ||
-        empty($city) ||
-        empty($zip)
+        empty($city)
     ) {
         $error = 'Please fill in all required fields.';
     }
@@ -223,7 +222,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         strlen($phone) > 20 ||
         strlen($address) > 255 ||
         strlen($city) > 100 ||
-        strlen($zip) > 10 ||
         strlen($notes) > 500
     ) {
         $error = 'One or more fields are too long.';
@@ -239,10 +237,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     elseif (strlen($address) < 5 || strlen($city) < 2) {
         $error = 'Please enter a complete and accurate address.';
-    }
-
-    elseif (!preg_match('/^[0-9]{4}$/', $zip)) {
-        $error = 'Please enter a valid 4-digit ZIP code.';
     }
 
     elseif (!in_array($paymentMethod, ['gcash', 'cod'], true)) {
@@ -348,12 +342,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             | Create order
             |--------------------------------------------------------------------------
             */
+            $orderCode = allocateReferenceCode($conn, 'orders');
             $orderNumber = generateOrderNumber();
 
             $fullAddress = $address . ', ' . $city . ' ' . $zip;
 
             $stmt = $conn->prepare(
                 "INSERT INTO orders (
+                    order_code,
                     user_id,
                     order_number,
                     total_amount,
@@ -361,11 +357,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     delivery_address,
                     contact_phone,
                     delivery_notes
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             );
 
             $stmt->bind_param(
-                "isdssss",
+                "sisdssss",
+                $orderCode,
                 $_SESSION['user_id'],
                 $orderNumber,
                 $serverTotal,
@@ -387,6 +384,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             */
             $stmt = $conn->prepare(
                 "INSERT INTO order_items (
+                    order_item_code,
                     order_id,
                     product_id,
                     quantity,
@@ -394,7 +392,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     subtotal,
                     toppings_text,
                     toppings_price
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             );
 
             $stmtStock = $conn->prepare(
@@ -406,6 +404,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             foreach ($verifiedCart as $item) {
 
+                $orderItemCode = allocateReferenceCode($conn, 'order_items');
                 $qty = $item['quantity'];
                 $productId = $item['id'];
                 $productPrice = $item['price'];
@@ -414,7 +413,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $toppingsPrice = $item['toppings_price'];
 
                 $stmt->bind_param(
-                    "iiiddsd",
+                    "siiiddsd",
+                    $orderItemCode,
                     $orderId,
                     $productId,
                     $qty,
@@ -444,6 +444,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->close();
             $stmtStock->close();
 
+            // Notify all active Admins & Owner, and clear persisted customer cart atomically with order creation
+            createNewOrderAdminNotifications($conn, (int)$orderId, $firstName . ' ' . $lastName);
+            clearUserCart($conn, (int)$_SESSION['user_id'], false);
+
             /*
             |--------------------------------------------------------------------------
             | Commit order
@@ -452,6 +456,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $conn->commit();
 
             $_SESSION['cart'] = [];
+            invalidateUserCartCache();
 
             $success = true;
             $placedOrderNumber = $orderNumber;
@@ -644,16 +649,14 @@ include 'includes/header.php';
                             <div class="form-group">
                                 <input
                                     type="text"
-                                    name="zip"
-                                    id="zip"
-                                    value="<?= sanitize($zip) ?>"
+                                    id="zip_display"
+                                    value="8000 — Davao City"
                                     placeholder=" "
-                                    required
-                                    pattern="[0-9]{4}"
-                                    maxlength="4"
-                                    title="Please enter a valid 4-digit ZIP code"
+                                    readonly
+                                    aria-label="ZIP Code: 8000 — Davao City"
+                                    style="opacity: 0.85; cursor: default;"
                                 >
-                                <label for="zip">ZIP Code</label>
+                                <label for="zip_display">ZIP Code</label>
                             </div>
 
                         </div>

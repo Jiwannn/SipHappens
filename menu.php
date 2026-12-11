@@ -238,6 +238,10 @@ document.addEventListener('DOMContentLoaded', function() {
     let toastTimeout;
 
     function showToast(message, isError = false) {
+        if (window.SipCart && typeof window.SipCart.showToast === 'function') {
+            window.SipCart.showToast(message, isError);
+            return;
+        }
         toast.textContent = message;
         toast.classList.toggle('error', isError);
         toast.classList.add('show');
@@ -250,6 +254,9 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function refreshSidebar() {
+        if (window.SipCart && typeof window.SipCart.refreshSidebar === 'function') {
+            return window.SipCart.refreshSidebar(true);
+        }
         const cartSidebar = document.getElementById('cartSidebar');
         const cartOverlay = document.getElementById('cartOverlay');
         const cartItems = document.getElementById('sideCartItems');

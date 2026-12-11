@@ -32,8 +32,15 @@ if (!$product) {
 // Fetch available toppings
 $toppings = $conn->query("SELECT * FROM toppings");
 
+$allowedReviewFilters = ['all', 'mine', 'others'];
+$reviewFilter = $_POST['review_filter'] ?? $_GET['review_filter'] ?? 'all';
+if (!in_array($reviewFilter, $allowedReviewFilters, true)) {
+    $reviewFilter = 'all';
+}
+
 // Handle review submission
-$reviewMessage = '';
+$reviewMessage = $_SESSION['product_review_msg'] ?? '';
+unset($_SESSION['product_review_msg']);
 $submittedReviewText = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_review'])) {
@@ -53,21 +60,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_review'])) {
         } elseif (strlen($submittedReviewText) > 1000) {
             $reviewMessage = 'Your review must not exceed 1000 characters.';
         } else {
-            $stmt = $conn->prepare("
-                INSERT INTO reviews (product_id, user_id, rating, review_text)
-                VALUES (?, ?, ?, ?)
-                ON DUPLICATE KEY UPDATE
-                    rating = VALUES(rating),
-                    review_text = VALUES(review_text)
-            ");
+            $revUserId = (int)$_SESSION['user_id'];
+            $chkRev = $conn->prepare("SELECT review_id FROM reviews WHERE product_id = ? AND user_id = ? LIMIT 1");
+            $chkRev->bind_param("ii", $productId, $revUserId);
+            $chkRev->execute();
+            $existingReview = $chkRev->get_result()->fetch_assoc();
+            $chkRev->close();
 
-            $stmt->bind_param(
-                "iiis",
-                $productId,
-                $_SESSION['user_id'],
-                $rating,
-                $submittedReviewText
-            );
+            if ($existingReview) {
+                $existingReviewId = (int)$existingReview['review_id'];
+                $stmt = $conn->prepare("
+                    UPDATE reviews
+                    SET rating = ?, review_text = ?
+                    WHERE review_id = ? AND product_id = ? AND user_id = ?
+                ");
+                $stmt->bind_param("isiii", $rating, $submittedReviewText, $existingReviewId, $productId, $revUserId);
+            } else {
+                $reviewCode = allocateReferenceCode($conn, 'reviews');
+                $stmt = $conn->prepare("
+                    INSERT INTO reviews (review_code, product_id, user_id, rating, review_text)
+                    VALUES (?, ?, ?, ?, ?)
+                ");
+                $stmt->bind_param("siiis", $reviewCode, $productId, $revUserId, $rating, $submittedReviewText);
+            }
 
             if ($stmt->execute()) {
                 // Keep product rating aggregates in sync even on hosts without DB triggers (e.g. InfinityFree)
@@ -82,19 +97,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_review'])) {
                 $syncStmt->execute();
                 $syncStmt->close();
 
-                // Refresh displayed product rating
-                $refreshStmt = $conn->prepare("SELECT average_rating, total_reviews FROM products WHERE product_id = ?");
-                $refreshStmt->bind_param("i", $productId);
-                $refreshStmt->execute();
-                $refreshed = $refreshStmt->get_result()->fetch_assoc();
-                $refreshStmt->close();
-                if ($refreshed) {
-                    $product['average_rating'] = $refreshed['average_rating'];
-                    $product['total_reviews'] = $refreshed['total_reviews'];
-                }
+                $stmt->close();
+                $conn->close();
 
-                $reviewMessage = 'Thank you for your review!';
-                $submittedReviewText = '';
+                $_SESSION['product_review_msg'] = 'Thank you for your review!';
+                header('Location: product.php?id=' . (int)$productId . '&review_filter=' . urlencode($reviewFilter) . '#reviews');
+                exit();
             } else {
                 $reviewMessage = 'Unable to submit your review. Please try again.';
             }
@@ -104,18 +112,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_review'])) {
     }
 }
 
-// Fetch product reviews
-$stmt = $conn->prepare("
-    SELECT r.*, u.first_name, u.last_name
-    FROM reviews r
-    JOIN users u ON r.user_id = u.user_id
-    WHERE r.product_id = ?
-    ORDER BY r.created_at DESC
-");
+// Fetch product reviews with allowlisted filter
+$currentUserId = (int)$_SESSION['user_id'];
+if ($reviewFilter === 'mine') {
+    $stmt = $conn->prepare("
+        SELECT r.*, u.first_name, u.last_name
+        FROM reviews r
+        JOIN users u ON r.user_id = u.user_id
+        WHERE r.product_id = ? AND r.user_id = ?
+        ORDER BY r.created_at DESC
+    ");
+    $stmt->bind_param("ii", $productId, $currentUserId);
+} elseif ($reviewFilter === 'others') {
+    $stmt = $conn->prepare("
+        SELECT r.*, u.first_name, u.last_name
+        FROM reviews r
+        JOIN users u ON r.user_id = u.user_id
+        WHERE r.product_id = ? AND r.user_id != ?
+        ORDER BY r.created_at DESC
+    ");
+    $stmt->bind_param("ii", $productId, $currentUserId);
+} else {
+    $stmt = $conn->prepare("
+        SELECT r.*, u.first_name, u.last_name
+        FROM reviews r
+        JOIN users u ON r.user_id = u.user_id
+        WHERE r.product_id = ?
+        ORDER BY r.created_at DESC
+    ");
+    $stmt->bind_param("i", $productId);
+}
 
-$stmt->bind_param("i", $productId);
 $stmt->execute();
 $reviews = $stmt->get_result();
+$stmt->close();
 
 // Fetch current user's review
 $stmt = $conn->prepare("
@@ -216,6 +246,15 @@ include 'includes/header.php';
                 </div>
 
                 <?php if ((int)$product['stock'] > 0): ?>
+                <?php $productMaxQty = min(99, (int)$product['stock']); ?>
+                <div class="product-qty-row">
+                    <label for="productQtyInput">Quantity:</label>
+                    <div class="side-qty-controls product-qty-controls" data-max="<?= $productMaxQty ?>">
+                        <button type="button" class="side-qty-btn" id="prodQtyMinus" aria-label="Decrease quantity">&minus;</button>
+                        <input type="text" inputmode="numeric" pattern="[0-9]*" id="productQtyInput" name="quantity" class="side-qty-input" value="1" aria-label="Quantity">
+                        <button type="button" class="side-qty-btn" id="prodQtyPlus" aria-label="Increase quantity">+</button>
+                    </div>
+                </div>
                 <button type="submit" class="btn-add large">
                     Add to Cart
                 </button>
@@ -232,7 +271,7 @@ include 'includes/header.php';
     </div>
 
     <!-- Reviews -->
-    <div class="review-section">
+    <div class="review-section" id="reviews">
 
         <h2>Customer Reviews</h2>
 
@@ -248,9 +287,10 @@ include 'includes/header.php';
                 <?= $userReview ? 'Update Your Review' : 'Write a Review' ?>
             </h3>
 
-            <form method="POST" class="review-form">
+            <form method="POST" action="product.php?id=<?= (int)$productId ?>&review_filter=<?= urlencode($reviewFilter) ?>#reviews" class="review-form">
 
                 <?= csrfField() ?>
+                <input type="hidden" name="review_filter" value="<?= sanitize($reviewFilter) ?>">
 
                 <div class="rating-input">
 
@@ -303,13 +343,29 @@ include 'includes/header.php';
 
         </div>
 
+        <div class="review-filter-bar" role="navigation" aria-label="Filter product reviews">
+            <span class="review-filter-label">Filter reviews:</span>
+            <a href="product.php?id=<?= (int)$productId ?>&review_filter=all#reviews"
+               class="review-filter-pill <?= $reviewFilter === 'all' ? 'active' : '' ?>">All</a>
+            <a href="product.php?id=<?= (int)$productId ?>&review_filter=mine#reviews"
+               class="review-filter-pill <?= $reviewFilter === 'mine' ? 'active' : '' ?>">My review</a>
+            <a href="product.php?id=<?= (int)$productId ?>&review_filter=others#reviews"
+               class="review-filter-pill <?= $reviewFilter === 'others' ? 'active' : '' ?>">Others</a>
+        </div>
+
         <!-- Reviews List -->
         <div class="reviews-list">
 
             <?php if ($reviews->num_rows === 0): ?>
 
                 <p class="no-reviews">
-                    No reviews yet. Be the first to review!
+                    <?php if ($reviewFilter === 'mine'): ?>
+                        You haven't reviewed this product yet.
+                    <?php elseif ($reviewFilter === 'others'): ?>
+                        No reviews from other customers yet.
+                    <?php else: ?>
+                        No reviews yet. Be the first to review!
+                    <?php endif; ?>
                 </p>
 
             <?php else: ?>
@@ -364,10 +420,61 @@ include 'includes/header.php';
 
 <!-- AJAX Add to Cart -->
 <script>
+(function() {
+    const prodQtyInput = document.getElementById('productQtyInput');
+    const prodQtyMinus = document.getElementById('prodQtyMinus');
+    const prodQtyPlus = document.getElementById('prodQtyPlus');
+    const prodQtyBox = document.querySelector('.product-qty-controls');
+    const prodMaxQty = prodQtyBox ? (parseInt(prodQtyBox.dataset.max || '99', 10) || 99) : 99;
+
+    function clampProductQty(val) {
+        const cleaned = String(val || '').trim();
+        if (!/^\d+$/.test(cleaned)) return 1;
+        const n = parseInt(cleaned, 10);
+        if (n < 1) return 1;
+        return Math.min(prodMaxQty, n);
+    }
+
+    if (prodQtyInput && prodQtyMinus && prodQtyPlus) {
+        prodQtyMinus.addEventListener('click', function() {
+            const cur = clampProductQty(prodQtyInput.value);
+            prodQtyInput.value = String(Math.max(1, cur - 1));
+        });
+        prodQtyPlus.addEventListener('click', function() {
+            const cur = clampProductQty(prodQtyInput.value);
+            if (cur >= prodMaxQty) {
+                if (window.SipCart && window.SipCart.showToast) {
+                    window.SipCart.showToast('Only ' + prodMaxQty + ' left in stock.', true);
+                }
+                prodQtyInput.value = String(prodMaxQty);
+                return;
+            }
+            prodQtyInput.value = String(cur + 1);
+        });
+        prodQtyInput.addEventListener('blur', function() {
+            prodQtyInput.value = String(clampProductQty(prodQtyInput.value));
+        });
+    }
+})();
+
 document.getElementById('addToCartForm').addEventListener('submit', function(e) {
     e.preventDefault();
 
     const form = e.target;
+    const qtyInput = document.getElementById('productQtyInput');
+    if (qtyInput) {
+        const trimmed = qtyInput.value.trim();
+        if (!/^\d+$/.test(trimmed) || parseInt(trimmed, 10) < 1) {
+            if (window.SipCart && window.SipCart.showToast) {
+                window.SipCart.showToast('Please enter a valid quantity (minimum 1).', true);
+            } else {
+                alert('Please enter a valid quantity (minimum 1).');
+            }
+            qtyInput.value = '1';
+            return;
+        }
+    }
+
     const formData = new FormData(form);
     const submitBtn = form.querySelector('button[type="submit"]');
     const originalText = submitBtn.textContent;
@@ -397,6 +504,10 @@ document.getElementById('addToCartForm').addEventListener('submit', function(e) 
             throw new Error(data.message || 'Unable to add item to cart.');
         }
 
+        if (window.SipCart && typeof window.SipCart.refreshSidebar === 'function') {
+            return window.SipCart.refreshSidebar(true);
+        }
+
         const cartSidebar = document.getElementById('cartSidebar');
         const cartOverlay = document.getElementById('cartOverlay');
 
@@ -408,7 +519,7 @@ document.getElementById('addToCartForm').addEventListener('submit', function(e) 
             cartOverlay.classList.add('active');
         }
 
-        // Refresh cart sidebar
+        // Fallback sidebar refresh
         return fetch('cart-ajax.php?action=get_cart')
             .then(response => {
                 if (!response.ok) {
@@ -424,8 +535,7 @@ document.getElementById('addToCartForm').addEventListener('submit', function(e) 
                     cartItems.innerHTML = html;
                 }
 
-                // Refresh cart total and item count
-               return fetch('cart-ajax.php?action=get_total');
+                return fetch('cart-ajax.php?action=get_total');
             })
             .then(response => {
                 if (!response.ok) {
@@ -449,7 +559,11 @@ document.getElementById('addToCartForm').addEventListener('submit', function(e) 
     })
     .catch(error => {
         console.error('Add to cart error:', error);
-        alert(error.message || 'Failed to add to cart. Please try again.');
+        if (window.SipCart && typeof window.SipCart.showToast === 'function') {
+            window.SipCart.showToast(error.message || 'Failed to add to cart. Please try again.', true);
+        } else {
+            alert(error.message || 'Failed to add to cart. Please try again.');
+        }
     })
     .finally(() => {
         submitBtn.textContent = originalText;

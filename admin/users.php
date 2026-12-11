@@ -130,14 +130,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $details = substr($details, 0, 255);
                         }
 
-                        $auditStmt = $conn->prepare(
-                            "INSERT INTO admin_audit_log
-                             (actor_user_id, target_user_id, action_type, old_role, new_role, details)
-                             VALUES (?, ?, 'user_banned', ?, ?, ?)"
-                        );
-                        $auditStmt->bind_param("iisss", $actorId, $userId, $targetRole, $targetRole, $details);
-                        $auditStmt->execute();
-                        $auditStmt->close();
+                        insertAdminAuditLog($conn, $actorId, $userId, 'user_banned', $targetRole, $targetRole, $details);
 
                         $conn->commit();
                         $inTransaction = false;
@@ -166,14 +159,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $details = substr($details, 0, 255);
                         }
 
-                        $auditStmt = $conn->prepare(
-                            "INSERT INTO admin_audit_log
-                             (actor_user_id, target_user_id, action_type, old_role, new_role, details)
-                             VALUES (?, ?, 'user_unbanned', ?, ?, ?)"
-                        );
-                        $auditStmt->bind_param("iisss", $actorId, $userId, $targetRole, $targetRole, $details);
-                        $auditStmt->execute();
-                        $auditStmt->close();
+                        insertAdminAuditLog($conn, $actorId, $userId, 'user_unbanned', $targetRole, $targetRole, $details);
 
                         $conn->commit();
                         $inTransaction = false;
@@ -211,14 +197,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 $details = substr($details, 0, 255);
                             }
 
-                            $auditStmt = $conn->prepare(
-                                "INSERT INTO admin_audit_log
-                                 (actor_user_id, target_user_id, action_type, old_role, new_role, details)
-                                 VALUES (?, ?, 'user_deleted', ?, 'deleted', ?)"
-                            );
-                            $auditStmt->bind_param("iiss", $actorId, $userId, $targetRole, $details);
-                            $auditStmt->execute();
-                            $auditStmt->close();
+                            insertAdminAuditLog($conn, $actorId, $userId, 'user_deleted', $targetRole, 'deleted', $details);
 
                             $delStmt = $conn->prepare("DELETE FROM users WHERE user_id = ?");
                             $delStmt->bind_param("i", $userId);
@@ -318,23 +297,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                         // Record the role change in the audit table.
                         $actorId = (int)$_SESSION['user_id'];
-
-                        $stmt = $conn->prepare(
-                            "INSERT INTO admin_audit_log
-                             (actor_user_id, target_user_id, action_type, old_role, new_role)
-                             VALUES (?, ?, 'role_change', ?, ?)"
-                        );
-
-                        $stmt->bind_param(
-                            "iiss",
-                            $actorId,
-                            $userId,
-                            $oldRole,
-                            $newRole
-                        );
-
-                        $stmt->execute();
-                        $stmt->close();
+                        insertAdminAuditLog($conn, $actorId, $userId, 'role_change', $oldRole, $newRole, null);
 
                         $conn->commit();
                         $inTransaction = false;
@@ -396,7 +359,7 @@ if ($dateTo !== '') {
 }
 
 $sql = "
-    SELECT u.user_id, u.first_name, u.last_name, u.email, u.role, u.is_banned,
+    SELECT u.user_id, u.user_code, u.first_name, u.last_name, u.email, u.role, u.is_banned,
            u.ban_reason, u.email_verified, u.pending_email, u.created_at,
            (
                (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.user_id) +
@@ -790,6 +753,9 @@ $stmt->close();
                         <?= sanitize(
                             $u['first_name'] . ' ' . $u['last_name']
                         ) ?>
+                        <?php if (!empty($u['user_code'])): ?>
+                            <br><span class="admin-ref-badge"><?= sanitize($u['user_code']) ?></span>
+                        <?php endif; ?>
                     </td>
 
                     <td>

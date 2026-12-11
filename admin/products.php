@@ -90,11 +90,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 if ($actionErr === '') {
+                    $productCode = allocateReferenceCode($conn, 'products');
                     $stmt = $conn->prepare("
-                        INSERT INTO products (product_name, category, price, description, stock, image_url, is_active) 
-                        VALUES (?, ?, ?, ?, ?, ?, 1)
+                        INSERT INTO products (product_code, product_name, category, price, description, stock, image_url, is_active) 
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
                     ");
-                    $stmt->bind_param("ssdsis", $name, $category, $price, $description, $stock, $imageName);
+                    $stmt->bind_param("sssdsis", $productCode, $name, $category, $price, $description, $stock, $imageName);
                     
                     if ($stmt->execute()) {
                         $actionMsg = "Product '{$name}' added successfully.";
@@ -160,12 +161,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     abs($oldPrice - (float)$newPrice) > 0.0001 &&
                     !hasDatabaseTrigger($conn, 'trg_product_price_history')
                 ) {
+                    $priceHistoryCode = allocateReferenceCode($conn, 'price_history');
                     $histStmt = $conn->prepare(
-                        "INSERT INTO price_history (product_id, old_price, new_price, changed_at)
-                         VALUES (?, ?, ?, NOW())"
+                        "INSERT INTO price_history (price_history_code, product_id, old_price, new_price, changed_at)
+                         VALUES (?, ?, ?, ?, NOW())"
                     );
                     $newPriceFloat = (float)$newPrice;
-                    $histStmt->bind_param("idd", $productId, $oldPrice, $newPriceFloat);
+                    $histStmt->bind_param("sidd", $priceHistoryCode, $productId, $oldPrice, $newPriceFloat);
                     $histStmt->execute();
                     $histStmt->close();
                 }
@@ -258,7 +260,7 @@ if ($statusFilter === 'active') {
     $conditions[] = 'is_active = 0';
 }
 
-$sql = "SELECT product_id, product_name, category, price, stock, is_active, image_url FROM products";
+$sql = "SELECT product_id, product_code, product_name, category, price, stock, is_active, image_url FROM products";
 if (!empty($conditions)) {
     $sql .= " WHERE " . implode(' AND ', $conditions);
 }
@@ -445,7 +447,12 @@ $stmt->close();
                 <!-- Fallback image to local asset -->
                 <img src="../assets/<?= sanitize($p['image_url']) ?>" alt="Img" style="width: 40px; height: 40px; object-fit: cover; border-radius: 4px;" onerror="this.onerror=null;this.src='../assets/default-coffee.jpg'">
             </td>
-            <td><?= sanitize($p['product_name']) ?></td>
+            <td>
+                <?= sanitize($p['product_name']) ?>
+                <?php if (!empty($p['product_code'])): ?>
+                    <br><span class="admin-ref-badge"><?= sanitize($p['product_code']) ?></span>
+                <?php endif; ?>
+            </td>
             <td><?= sanitize(ucfirst($p['category'])) ?></td>
             <td>
                 <form method="POST" action="products.php<?= sanitize($redirectQuery) ?>" class="inline-form">

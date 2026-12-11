@@ -11,7 +11,7 @@ $conn = getConnection();
 if (isset($_GET['read_notif'])) {
     $readParam = $_GET['read_notif'];
     if ($readParam === 'all') {
-        markOrderNotificationsAsRead($_SESSION['user_id']);
+        markAllUserNotificationsAsRead((int)$_SESSION['user_id']);
         header('Location: profile.php#order-history');
     } else {
         $notifOrderId = filter_var($readParam, FILTER_VALIDATE_INT);
@@ -19,7 +19,7 @@ if (isset($_GET['read_notif'])) {
             markOrderNotificationsAsRead($_SESSION['user_id'], $notifOrderId);
             header('Location: profile.php?highlight=' . (int)$notifOrderId . '#order-' . (int)$notifOrderId);
         } else {
-            markOrderNotificationsAsRead($_SESSION['user_id']);
+            markAllUserNotificationsAsRead((int)$_SESSION['user_id']);
             header('Location: profile.php#order-history');
         }
     }

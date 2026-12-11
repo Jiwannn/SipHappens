@@ -10,6 +10,7 @@ $error = $_SESSION['auth_suspended_msg'] ?? '';
 $showSuspendedContact = !empty($_SESSION['auth_suspended_flag']);
 $suspendedAccountEmail = $_SESSION['auth_suspended_email'] ?? '';
 unset($_SESSION['auth_suspended_msg'], $_SESSION['auth_suspended_flag'], $_SESSION['auth_suspended_email']);
+cleanupIdleAnonymousSession();
 
 if ($error === '' && isset($_GET['suspended']) && $_GET['suspended'] === '1') {
     $error = formatSuspensionMessage('');
@@ -46,18 +47,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $showSuspendedContact = true;
                         $suspendedAccountEmail = $user['email'] ?? $email;
                     } else {
-                        // Regenerate session ID to prevent session fixation
-                        session_regenerate_id(true);
-
-                        $_SESSION['user_id'] = $user['user_id'];
-                        $_SESSION['user_name'] = $user['first_name'];
-                        $_SESSION['session_version'] = (int)($user['session_version'] ?? 1);
-
-                        // Generate a new CSRF token after login
-                        unset($_SESSION['csrf_token']);
-
                         $stmt->close();
                         $conn->close();
+
+                        // Establish authenticated session, rotate ID & CSRF token, and load persisted cart
+                        startAuthenticatedSession($user, true);
 
                         if ((int)($user['email_verified'] ?? 1) === 0 && ($user['role'] ?? 'customer') !== 'owner') {
                             header('Location: verify_pending.php');

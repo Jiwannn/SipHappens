@@ -112,13 +112,13 @@ if ($token !== '' && ctype_xdigit($token) && strlen($token) === 64) {
 
         // Automatically authenticate the verified, non-banned account
         if ((int)$row['is_banned'] === 0) {
-            session_regenerate_id(true);
-            $_SESSION['user_id']         = $userId;
-            $_SESSION['user_name']       = $row['first_name'];
-            $_SESSION['session_version'] = (int)($row['session_version'] ?? 1);
-            $_SESSION['is_admin']        = in_array($userRole, ['admin', 'owner'], true);
-            $_SESSION['is_owner']        = ($userRole === 'owner');
-            unset($_SESSION['csrf_token']);
+            startAuthenticatedSession([
+                'user_id' => $userId,
+                'first_name' => $row['first_name'],
+                'role' => $userRole,
+                'email_verified' => 1,
+                'session_version' => (int)($row['session_version'] ?? 1)
+            ], true);
             $autoLoggedIn = true;
 
             $isAdminRole = in_array($userRole, ['admin', 'owner'], true);

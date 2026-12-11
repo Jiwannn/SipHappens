@@ -4,17 +4,32 @@ require_once __DIR__ . '/includes/admin_header.php';
 
 $conn = getConnection();
 
-$allowedPeriods = ['day', 'week', 'month', 'year', 'all'];
+$tz = new DateTimeZone('Asia/Manila');
+$now = new DateTimeImmutable('now', $tz);
+$currentYear = (int)$now->format('Y');
+$todayYmd = $now->format('Y-m-d');
+$todayDt = new DateTimeImmutable($todayYmd, $tz);
+
+// Discover available historical order years
+$yearRangeRow = $conn->query("SELECT MIN(YEAR(created_at)) AS min_year FROM orders")->fetch_assoc();
+$earliestYear = (!empty($yearRangeRow['min_year']) && (int)$yearRangeRow['min_year'] > 0)
+    ? min((int)$yearRangeRow['min_year'], $currentYear)
+    : $currentYear;
+$availableYears = range($currentYear, $earliestYear);
+
+$allowedPeriods = ['day', 'week', 'month', 'year', 'custom', 'all'];
 $period = $_GET['period'] ?? 'all';
 if (!in_array($period, $allowedPeriods, true)) {
     $period = 'all';
 }
 
-$tz = new DateTimeZone('Asia/Manila');
-$now = new DateTimeImmutable('now', $tz);
+$dateError = '';
 $startDateStr = null;
 $endDateStr = null;
 $periodLabel = 'All Time';
+$selectedYear = null;
+$customStartInput = '';
+$customEndInput = '';
 
 if ($period === 'day') {
     $start = $now->setTime(0, 0, 0);
@@ -36,12 +51,66 @@ if ($period === 'day') {
     $endDateStr = $end->format('Y-m-d H:i:s');
     $periodLabel = 'This Month (' . $start->format('F Y') . ')';
 } elseif ($period === 'year') {
-    $start = $now->setDate((int)$now->format('Y'), 1, 1)->setTime(0, 0, 0);
-    $end = $start->modify('+1 year');
-    $startDateStr = $start->format('Y-m-d H:i:s');
-    $endDateStr = $end->format('Y-m-d H:i:s');
-    $periodLabel = 'This Year (' . $start->format('Y') . ')';
+    if (isset($_GET['year']) && $_GET['year'] !== '') {
+        $yearParam = filter_var($_GET['year'], FILTER_VALIDATE_INT);
+        if ($yearParam === false || $yearParam < $earliestYear || $yearParam > $currentYear) {
+            $dateError = "Invalid year selected. Showing All Time instead.";
+            $period = 'all';
+        } else {
+            $selectedYear = (int)$yearParam;
+        }
+    } else {
+        $selectedYear = $currentYear;
+    }
+
+    if ($period === 'year' && $selectedYear !== null) {
+        $start = $now->setDate($selectedYear, 1, 1)->setTime(0, 0, 0);
+        $end = $start->modify('+1 year');
+        $startDateStr = $start->format('Y-m-d H:i:s');
+        $endDateStr = $end->format('Y-m-d H:i:s');
+        $periodLabel = 'Year ' . $selectedYear;
+    }
+} elseif ($period === 'custom') {
+    $rawStart = trim((string)($_GET['start_date'] ?? ''));
+    $rawEnd = trim((string)($_GET['end_date'] ?? ''));
+
+    if ($rawStart === '' || $rawEnd === '') {
+        $dateError = 'Both From and To dates are required for a custom range. Showing All Time instead.';
+        $period = 'all';
+    } else {
+        $startDt = DateTimeImmutable::createFromFormat('!Y-m-d', $rawStart, $tz);
+        $endDt = DateTimeImmutable::createFromFormat('!Y-m-d', $rawEnd, $tz);
+
+        if (
+            !$startDt || $startDt->format('Y-m-d') !== $rawStart ||
+            !$endDt || $endDt->format('Y-m-d') !== $rawEnd
+        ) {
+            $dateError = 'Please enter valid dates in YYYY-MM-DD format. Showing All Time instead.';
+            $period = 'all';
+        } elseif ($startDt > $endDt) {
+            $dateError = 'The From date cannot be later than the To date. Showing All Time instead.';
+            $period = 'all';
+        } elseif ($endDt > $todayDt) {
+            $dateError = 'The To date cannot be in the future. Showing All Time instead.';
+            $period = 'all';
+        } else {
+            $customStartInput = $rawStart;
+            $customEndInput = $rawEnd;
+            $start = $startDt->setTime(0, 0, 0);
+            $end = $endDt->modify('+1 day')->setTime(0, 0, 0);
+            $startDateStr = $start->format('Y-m-d H:i:s');
+            $endDateStr = $end->format('Y-m-d H:i:s');
+            $periodLabel = $startDt->format('M d, Y') . ' to ' . $endDt->format('M d, Y');
+        }
+    }
 }
+
+$ordersKpiLabel = match ($period) {
+    'custom' => 'Custom Range',
+    'year' => $selectedYear !== null ? 'Year ' . $selectedYear : 'Year',
+    'all' => 'All Time',
+    default => ucfirst($period),
+};
 
 // KPI summary for selected period
 if ($startDateStr !== null && $endDateStr !== null) {
@@ -80,7 +149,7 @@ $totalUsers = (int)$conn->query("SELECT COUNT(*) n FROM users WHERE role='custom
 // Recent orders in selected period
 if ($startDateStr !== null && $endDateStr !== null) {
     $recentStmt = $conn->prepare("
-        SELECT o.order_id, o.order_number, o.total_amount, o.status, o.created_at,
+        SELECT o.order_id, o.order_code, o.order_number, o.total_amount, o.status, o.created_at,
                CONCAT(u.first_name,' ',u.last_name) AS customer
         FROM orders o
         JOIN users u ON o.user_id = u.user_id
@@ -91,7 +160,7 @@ if ($startDateStr !== null && $endDateStr !== null) {
     $recentStmt->bind_param("ss", $startDateStr, $endDateStr);
 } else {
     $recentStmt = $conn->prepare("
-        SELECT o.order_id, o.order_number, o.total_amount, o.status, o.created_at,
+        SELECT o.order_id, o.order_code, o.order_number, o.total_amount, o.status, o.created_at,
                CONCAT(u.first_name,' ',u.last_name) AS customer
         FROM orders o
         JOIN users u ON o.user_id = u.user_id
@@ -174,18 +243,54 @@ $reportStmt->close();
         </p>
     </div>
 
-    <div class="category-filter dashboard-period-filter">
-        <a href="index.php?period=day" class="<?= $period === 'day' ? 'active' : '' ?>">Day</a>
-        <a href="index.php?period=week" class="<?= $period === 'week' ? 'active' : '' ?>">Week</a>
-        <a href="index.php?period=month" class="<?= $period === 'month' ? 'active' : '' ?>">Month</a>
-        <a href="index.php?period=year" class="<?= $period === 'year' ? 'active' : '' ?>">Year</a>
-        <a href="index.php?period=all" class="<?= $period === 'all' ? 'active' : '' ?>">All Time</a>
+    <div class="dashboard-controls-stack">
+        <div class="category-filter dashboard-period-filter">
+            <a href="index.php?period=day" class="<?= $period === 'day' ? 'active' : '' ?>">Day</a>
+            <a href="index.php?period=week" class="<?= $period === 'week' ? 'active' : '' ?>">Week</a>
+            <a href="index.php?period=month" class="<?= $period === 'month' ? 'active' : '' ?>">Month</a>
+            <a href="index.php?period=year&year=<?= (int)($selectedYear ?? $currentYear) ?>" class="<?= $period === 'year' ? 'active' : '' ?>">Year</a>
+            <a href="index.php?period=all" class="<?= $period === 'all' ? 'active' : '' ?>">All Time</a>
+        </div>
+
+        <div class="dashboard-advanced-filters">
+            <form method="GET" action="index.php" class="dashboard-year-form">
+                <input type="hidden" name="period" value="year">
+                <label for="dashboardYearSelect">Year:</label>
+                <select id="dashboardYearSelect" name="year" onchange="this.form.submit()" class="<?= $period === 'year' ? 'active-input' : '' ?>">
+                    <?php foreach ($availableYears as $yr): ?>
+                        <option value="<?= (int)$yr ?>" <?= ($period === 'year' && $selectedYear === (int)$yr) ? 'selected' : '' ?>>
+                            <?= (int)$yr ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </form>
+
+            <form method="GET" action="index.php" class="dashboard-range-form">
+                <input type="hidden" name="period" value="custom">
+                <div class="range-field">
+                    <label for="start_date">From</label>
+                    <input type="date" id="start_date" name="start_date" value="<?= sanitize($customStartInput) ?>" max="<?= sanitize($todayYmd) ?>" required>
+                </div>
+                <div class="range-field">
+                    <label for="end_date">To</label>
+                    <input type="date" id="end_date" name="end_date" value="<?= sanitize($customEndInput) ?>" max="<?= sanitize($todayYmd) ?>" required>
+                </div>
+                <button type="submit" class="btn-filter-apply <?= $period === 'custom' ? 'active' : '' ?>">Apply</button>
+                <a href="index.php?period=all" class="btn-filter-reset">Reset</a>
+            </form>
+        </div>
     </div>
 </div>
 
+<?php if ($dateError !== ''): ?>
+    <div class="alert alert-error" style="margin-bottom: 18px;">
+        <?= sanitize($dateError) ?>
+    </div>
+<?php endif; ?>
+
 <div class="stat-grid">
     <div class="stat-card">
-        <h3>Orders (<?= sanitize(ucfirst($period === 'all' ? 'All Time' : $period)) ?>)</h3>
+        <h3>Orders (<?= sanitize($ordersKpiLabel) ?>)</h3>
         <div class="stat-value"><?= $totalOrders ?></div>
     </div>
     <div class="stat-card gold">
@@ -263,7 +368,12 @@ $reportStmt->close();
     <?php endif; ?>
     <?php while ($o = $recent->fetch_assoc()): ?>
         <tr>
-            <td><?= sanitize($o['order_number']) ?></td>
+            <td>
+                <?= sanitize($o['order_number']) ?>
+                <?php if (!empty($o['order_code'])): ?>
+                    <br><span class="admin-ref-badge"><?= sanitize($o['order_code']) ?></span>
+                <?php endif; ?>
+            </td>
             <td><?= sanitize($o['customer']) ?></td>
             <td><?= formatPrice((float)$o['total_amount']) ?></td>
             <td><span class="status <?= sanitize($o['status']) ?>"><?= sanitize($o['status']) ?></span></td>

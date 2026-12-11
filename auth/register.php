@@ -19,20 +19,22 @@ $adminCode = '';
 |--------------------------------------------------------------------------
 | Admin invitation attempt limit
 |--------------------------------------------------------------------------
-| This is a basic session-level delay. The invitation itself is also
+| IP-keyed 5-second throttle that avoids creating an authenticated PHP
+| session cookie before signup succeeds. The invitation itself is also
 | protected by one-time use and expiration checks in the database.
 */
 if (
     $_SERVER['REQUEST_METHOD'] === 'POST' &&
     ($_POST['role'] ?? '') === 'admin'
 ) {
-    if (
-        isset($_SESSION['last_admin_attempt']) &&
-        (time() - $_SESSION['last_admin_attempt']) < 5
-    ) {
+    $ipHash = hash('sha256', $_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    $lockFile = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
+        . DIRECTORY_SEPARATOR . 'sh_admin_attempt_' . $ipHash . '.txt';
+    $lastAttempt = @file_get_contents($lockFile);
+    if ($lastAttempt !== false && ctype_digit(trim($lastAttempt)) && (time() - (int)trim($lastAttempt)) < 5) {
         $error = 'Please wait 5 seconds before trying an admin code again.';
     } else {
-        $_SESSION['last_admin_attempt'] = time();
+        @file_put_contents($lockFile, (string)time(), LOCK_EX);
     }
 }
 
@@ -122,13 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
                     $conn->commit();
                     $transactionStarted = false;
 
-                    session_regenerate_id(true);
-                    $_SESSION['user_id']         = (int)$existingUser['user_id'];
-                    $_SESSION['user_name']       = $existingUser['first_name'];
-                    $_SESSION['is_admin']        = false;
-                    $_SESSION['is_owner']        = false;
-                    $_SESSION['session_version'] = (int)($existingUser['session_version'] ?? 1);
-                    unset($_SESSION['csrf_token']);
+                    startAuthenticatedSession($existingUser, false);
 
                     $fullName = trim($existingUser['first_name'] . ' ' . $existingUser['last_name']);
                     $sendRes = createAndSendVerificationEmail($conn, (int)$existingUser['user_id'], $existingUser['email'], $fullName, 'registration');
@@ -195,14 +191,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
             $emailVerified = 0;
 
             // Create the account.
+            $userCode = allocateReferenceCode($conn, 'users');
             $stmt = $conn->prepare(
                 "INSERT INTO users
-                    (first_name, last_name, email, password_hash, role, email_verified, session_version)
-                 VALUES (?, ?, ?, ?, ?, ?, 1)"
+                    (user_code, first_name, last_name, email, password_hash, role, email_verified, session_version)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 1)"
             );
 
             $stmt->bind_param(
-                "sssssi",
+                "ssssssi",
+                $userCode,
                 $firstName,
                 $lastName,
                 $email,
@@ -218,12 +216,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
 
             // Preserve trg_user_registration_log on hosts without MySQL triggers
             if (!hasDatabaseTrigger($conn, 'trg_user_registration_log')) {
+                $activityLogCode = allocateReferenceCode($conn, 'activity_log');
                 $logDesc = 'New user registered: ' . $firstName . ' ' . $lastName . ' (' . $email . ')';
                 $logStmt = $conn->prepare(
-                    "INSERT INTO activity_log (user_id, action_type, description, created_at)
-                     VALUES (?, 'USER_REGISTERED', ?, NOW())"
+                    "INSERT INTO activity_log (activity_log_code, user_id, action_type, description, created_at)
+                     VALUES (?, ?, 'USER_REGISTERED', ?, NOW())"
                 );
-                $logStmt->bind_param("is", $newUserId, $logDesc);
+                $logStmt->bind_param("sis", $activityLogCode, $newUserId, $logDesc);
                 $logStmt->execute();
                 $logStmt->close();
             }
@@ -268,15 +267,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error)) {
             $transactionStarted = false;
 
             // Log in the newly registered user into a restricted unverified session until email is verified.
-            session_regenerate_id(true);
-
-            $_SESSION['user_id']         = $newUserId;
-            $_SESSION['user_name']       = $firstName;
-            $_SESSION['is_admin']        = false;
-            $_SESSION['is_owner']        = false;
-            $_SESSION['session_version'] = 1;
-
-            unset($_SESSION['csrf_token']);
+            startAuthenticatedSession([
+                'user_id' => $newUserId,
+                'first_name' => $firstName,
+                'role' => $role,
+                'email_verified' => 0,
+                'session_version' => 1
+            ], false);
 
             $fullName = trim($firstName . ' ' . $lastName);
             $sendRes = createAndSendVerificationEmail($conn, $newUserId, $email, $fullName, 'registration');

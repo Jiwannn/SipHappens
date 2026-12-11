@@ -2109,3 +2109,307 @@ input[type="file"]::file-selector-button:hover { background: var(--primary-hover
         background: transparent !important;
     }
 }
+
+/* ============ REVIEW FILTER PILLS ============ */
+.review-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 0 0 18px 0;
+}
+
+.review-filter-label {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    margin-right: 4px;
+}
+
+.review-filter-pill {
+    display: inline-block;
+    padding: 5px 14px;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: var(--card-bg);
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    text-decoration: none;
+    transition: all 0.2s;
+}
+
+.review-filter-pill:hover {
+    border-color: var(--primary);
+    color: var(--text-main);
+}
+
+.review-filter-pill.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+    font-weight: 600;
+}
+
+/* ============ ADMIN DASHBOARD DATE & YEAR FILTERS ============ */
+.dashboard-controls-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.dashboard-advanced-filters {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: flex-end;
+}
+
+.dashboard-year-form,
+.dashboard-range-form {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+}
+
+.dashboard-year-form {
+    align-items: center;
+}
+
+.dashboard-year-form label,
+.dashboard-range-form .range-field label {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+}
+
+.dashboard-range-form .range-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.dashboard-year-form select,
+.dashboard-range-form input[type="date"] {
+    background: var(--dark-bg);
+    border: 1px solid var(--border);
+    color: var(--text-main);
+    border-radius: 4px;
+    padding: 5px 8px;
+    font-size: 0.82rem;
+    font-family: inherit;
+    color-scheme: dark;
+}
+
+.dashboard-year-form select.active-input,
+.dashboard-range-form input[type="date"]:focus,
+.dashboard-year-form select:focus {
+    outline: none;
+    border-color: var(--primary);
+}
+
+.btn-filter-apply,
+.btn-filter-reset {
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    text-decoration: none;
+    transition: all 0.2s;
+}
+
+.btn-filter-apply {
+    background: var(--primary);
+    color: #fff;
+    border: 1px solid var(--primary);
+}
+
+.btn-filter-apply:hover {
+    opacity: 0.92;
+}
+
+.btn-filter-reset {
+    background: transparent;
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+}
+
+.btn-filter-reset:hover {
+    color: var(--text-main);
+    border-color: var(--primary);
+}
+
+@media (max-width: 900px) {
+    .dashboard-controls-stack,
+    .dashboard-advanced-filters {
+        align-items: flex-start;
+        justify-content: flex-start;
+        width: 100%;
+    }
+}
+
+/* ============ SIDEBAR CART QUANTITY CONTROLS & TOAST ============ */
+.side-cart-item {
+    gap: 12px;
+    align-items: flex-start;
+}
+
+.side-item-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.side-item-pricing {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 4px 0 8px;
+}
+
+.side-unit-price {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
+.side-line-total {
+    color: var(--primary);
+    font-weight: 600;
+    font-size: 0.95rem;
+}
+
+.side-stock-hint {
+    color: var(--gold);
+    font-size: 0.76rem;
+    margin-bottom: 6px;
+}
+
+.side-stock-warn {
+    color: var(--error);
+    font-size: 0.76rem;
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+
+.side-qty-controls {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--dark-bg);
+    overflow: hidden;
+}
+
+.side-qty-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    background: transparent;
+    border: none;
+    color: var(--text-main);
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.2s, color 0.2s;
+}
+
+.side-qty-btn:hover:not(:disabled) {
+    background: var(--primary);
+    color: #fff;
+}
+
+.side-qty-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.side-qty-input {
+    width: 44px;
+    height: 34px;
+    border: none;
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-main);
+    text-align: center;
+    font-size: 0.9rem;
+    font-weight: 600;
+    font-family: inherit;
+    padding: 0 4px;
+}
+
+.side-qty-input:focus {
+    outline: none;
+    background: rgba(230, 126, 34, 0.08);
+}
+
+.side-cart-item.updating {
+    opacity: 0.75;
+}
+
+.product-qty-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.product-qty-row label {
+    color: var(--text-main);
+    font-size: 0.95rem;
+    font-weight: 500;
+}
+
+#cartToast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: var(--card-bg);
+    color: var(--text-main);
+    border: 1px solid var(--primary);
+    padding: 12px 22px;
+    border-radius: 6px;
+    box-shadow: 0 8px 25px rgba(0,0,0,0.45);
+    z-index: 2500;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s, transform 0.25s;
+    font-size: 0.9rem;
+    max-width: 90vw;
+    text-align: center;
+}
+
+#cartToast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+
+#cartToast.error {
+    border-color: var(--error);
+    color: #ffb3ad;
+}
+
+.admin-ref-badge {
+    display: inline-block;
+    margin-top: 3px;
+    padding: 2px 7px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    border-radius: 4px;
+    background: rgba(230, 126, 34, 0.14);
+    border: 1px solid rgba(230, 126, 34, 0.4);
+    color: var(--primary);
+    font-family: Consolas, Monaco, monospace;
+}

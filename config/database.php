@@ -38,21 +38,27 @@ function getConnection() {
     }
 }
 
-// Secure session configuration
-if (session_status() === PHP_SESSION_NONE) {
-
-    $isSecure = (
+function isHttpsRequest(): bool {
+    return (
         (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' && $_SERVER['HTTPS'] !== '') ||
         (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower($_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https')
     );
+}
 
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path' => '/',
-        'secure' => $isSecure,
-        'httponly' => true,
-        'samesite' => 'Lax'
-    ]);
+function configureSessionCookieParams(): void {
+    if (session_status() === PHP_SESSION_NONE) {
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path' => '/',
+            'secure' => isHttpsRequest(),
+            'httponly' => true,
+            'samesite' => 'Lax'
+        ]);
+    }
+}
 
+// Start PHP session only when a session cookie already exists; anonymous visitors stay sessionless until login.
+configureSessionCookieParams();
+if (PHP_SAPI !== 'cli' && !empty($_COOKIE[session_name()])) {
     session_start();
 }

@@ -42,13 +42,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $codeHash = hash('sha256', $plainCode);
 
                 $createdBy = (int)$_SESSION['user_id'];
+                $adminCodeRef = allocateReferenceCode($conn, 'admin_codes');
 
                 // MySQL NOW() handles expiration consistently
                 // with the registration code validation.
                 $stmt = $conn->prepare(
                     "INSERT INTO admin_codes
-                        (code, is_used, created_by, expires_at)
+                        (admin_code_ref, code, is_used, created_by, expires_at)
                      VALUES (
+                        ?,
                         ?,
                         0,
                         ?,
@@ -57,7 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
 
                 $stmt->bind_param(
-                    "sii",
+                    "ssii",
+                    $adminCodeRef,
                     $codeHash,
                     $createdBy,
                     $hours
@@ -104,6 +107,7 @@ if (isset($_SESSION['new_admin_invite'])) {
 $codes = $conn->query("
     SELECT
         code_id,
+        admin_code_ref,
         is_used,
         used_by,
         created_by,
@@ -198,7 +202,7 @@ $codes = $conn->query("
 <table class="admin-table">
     <thead>
         <tr>
-            <th>ID</th>
+            <th>Ref ID</th>
             <th>Status</th>
             <th>Created</th>
             <th>Expires</th>
@@ -209,7 +213,7 @@ $codes = $conn->query("
     <tbody>
     <?php while ($code = $codes->fetch_assoc()): ?>
         <tr>
-            <td><?= (int)$code['code_id'] ?></td>
+            <td><span class="admin-ref-badge"><?= sanitize($code['admin_code_ref'] ?? ('#' . (int)$code['code_id'])) ?></span></td>
 
             <td>
                 <?= sanitize($code['invitation_status']) ?>

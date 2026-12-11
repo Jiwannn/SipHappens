@@ -68,14 +68,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_message'])) {
             } else {
 
                 // Insert message using a prepared statement
+                $messageCode = allocateReferenceCode($conn, 'messages');
                 $stmt = $conn->prepare("
                     INSERT INTO messages
-                    (sender_id, receiver_id, message_text)
-                    VALUES (?, ?, ?)
+                    (message_code, sender_id, receiver_id, message_text)
+                    VALUES (?, ?, ?, ?)
                 ");
 
                 $stmt->bind_param(
-                    "iis",
+                    "siis",
+                    $messageCode,
                     $currentUserId,
                     $receiverId,
                     $messageText

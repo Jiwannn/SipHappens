@@ -5,9 +5,11 @@ $currentUser = getCurrentUser();
 $cartCount = getCartCount();
 $unreadMessages = isLoggedIn() ? getUnreadMessagesCount($_SESSION['user_id']) : 0;
 
-// Fetch recent order updates using the function
+// Fetch recent order updates, FYP social alerts, and new-order alerts for Admins/Owner
 $recentOrderUpdates = isLoggedIn() ? getRecentOrderUpdates($_SESSION['user_id']) : [];
-$orderNotifications = count($recentOrderUpdates);
+$fypNotifications = isLoggedIn() ? getFypNotifications((int)$_SESSION['user_id']) : [];
+$adminOrderNotifications = (isLoggedIn() && isAdmin()) ? getAdminOrderNotifications((int)$_SESSION['user_id']) : [];
+$orderNotifications = count($recentOrderUpdates) + count($fypNotifications) + count($adminOrderNotifications);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -48,6 +50,7 @@ $orderNotifications = count($recentOrderUpdates);
         .notif-body { max-height: 300px; overflow-y: auto; }
         .notif-item {
             display: flex;
+            align-items: flex-start;
             gap: 12px;
             padding: 12px 15px;
             border-bottom: 1px solid var(--border);
@@ -56,9 +59,18 @@ $orderNotifications = count($recentOrderUpdates);
         }
         .notif-item:hover { background: var(--dark-bg); }
         .notif-item:last-child { border-bottom: none; }
-        .notif-icon { font-size: 1.2rem; padding-top: 3px; }
+        .notif-icon { font-size: 1.15rem; padding-top: 3px; width: 20px; text-align: center; flex-shrink: 0; }
+        .notif-text { flex: 1; min-width: 0; }
         .notif-text p { color: var(--text-main); font-size: 0.85rem; margin: 0 0 4px 0; line-height: 1.4; }
         .notif-text small { color: var(--text-muted); font-size: 0.75rem; }
+        .notif-unread-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--gold);
+            margin-top: 7px;
+            flex-shrink: 0;
+        }
         @media (max-width: 900px) {
             .notification-dropdown {
                 right: auto;
@@ -94,7 +106,7 @@ $orderNotifications = count($recentOrderUpdates);
                     </li>
 
                     <li class="notification-dropdown-wrapper" style="position: relative;">
-                        <a href="#" id="notificationBell" title="Order Updates">
+                        <a href="#" id="notificationBell" title="Notifications">
                             <i class="fas fa-bell" style="<?= $orderNotifications > 0 ? 'color: var(--gold);' : '' ?>"></i>
                             <?php if ($orderNotifications > 0): ?>
                                 <span class="badge" style="background: var(--gold); color: #000;"><?= $orderNotifications ?></span>
@@ -103,19 +115,45 @@ $orderNotifications = count($recentOrderUpdates);
 
                         <div class="notification-dropdown" id="notificationMenu">
                             <div class="notif-header" style="display:flex; justify-content:space-between; align-items:center;">
-                                <span>Order Updates</span>
-                                <?php if (!empty($recentOrderUpdates)): ?>
-                                    <a href="<?= $baseUrl ?? '' ?>profile.php?read_notif=all#order-history" style="font-size:0.72rem; color:var(--primary); text-transform:none; letter-spacing:0;">
+                                <span>Notifications</span>
+                                <?php if ($orderNotifications > 0): ?>
+                                    <?php
+                                    if (isAdmin() && !empty($adminOrderNotifications)) {
+                                        $markAllHref = ($baseUrl ?? '') . 'admin/orders.php?read_notif=all';
+                                    } elseif (!empty($recentOrderUpdates)) {
+                                        $markAllHref = ($baseUrl ?? '') . 'profile.php?read_notif=all#order-history';
+                                    } else {
+                                        $markAllHref = ($baseUrl ?? '') . 'fyp.php?read_fyp_notif=all';
+                                    }
+                                    ?>
+                                    <a href="<?= htmlspecialchars($markAllHref, ENT_QUOTES, 'UTF-8') ?>" style="font-size:0.72rem; color:var(--primary); text-transform:none; letter-spacing:0;">
                                         Mark all read
                                     </a>
                                 <?php endif; ?>
                             </div>
                             <div class="notif-body">
-                                <?php if (empty($recentOrderUpdates)): ?>
+                                <?php if (empty($adminOrderNotifications) && empty($recentOrderUpdates) && empty($fypNotifications)): ?>
                                     <div class="notif-item" style="text-align:center; color: var(--text-muted); justify-content: center;">
-                                        No new updates.
+                                        No new notifications.
                                     </div>
                                 <?php else: ?>
+                                    <?php if (isAdmin()): ?>
+                                        <?php foreach ($adminOrderNotifications as $adminNotif): ?>
+                                            <a href="<?= $baseUrl ?? '' ?>admin/orders.php?read_notif=<?= (int)$adminNotif['notification_id'] ?>&highlight=<?= (int)$adminNotif['order_id'] ?>#order-<?= (int)$adminNotif['order_id'] ?>" class="notif-item">
+                                                <div class="notif-icon">
+                                                    <i class="fas fa-bag-shopping" style="color: var(--gold);"></i>
+                                                </div>
+                                                <div class="notif-text">
+                                                    <p>
+                                                        <strong>New Order</strong> (<?= htmlspecialchars($adminNotif['order_number'], ENT_QUOTES, 'UTF-8') ?>):
+                                                        <?= htmlspecialchars($adminNotif['message'], ENT_QUOTES, 'UTF-8') ?>
+                                                    </p>
+                                                    <small><?= date('M d, Y g:ia', strtotime($adminNotif['created_at'])) ?></small>
+                                                </div>
+                                                <span class="notif-unread-dot" aria-label="Unread"></span>
+                                            </a>
+                                        <?php endforeach; ?>
+                                    <?php endif; ?>
                                     <?php foreach ($recentOrderUpdates as $update): ?>
                                         <a href="<?= $baseUrl ?? '' ?>profile.php?read_notif=<?= (int)$update['order_id'] ?>#order-<?= (int)$update['order_id'] ?>" class="notif-item">
                                             <div class="notif-icon">
@@ -139,6 +177,34 @@ $orderNotifications = count($recentOrderUpdates);
                                                 </p>
                                                 <small>Order placed <?= date('M d, Y g:ia', strtotime($update['created_at'])) ?></small>
                                             </div>
+                                            <span class="notif-unread-dot" aria-label="Unread"></span>
+                                        </a>
+                                    <?php endforeach; ?>
+                                    <?php foreach ($fypNotifications as $fypNotif): ?>
+                                        <?php
+                                        $fypTargetParams = 'read_fyp_notif=' . (int)$fypNotif['notification_id']
+                                            . '&highlight_post=' . (int)$fypNotif['post_id'];
+                                        $fypFragment = '#post-' . (int)$fypNotif['post_id'];
+                                        if (!empty($fypNotif['comment_id'])) {
+                                            $fypTargetParams .= '&highlight_comment=' . (int)$fypNotif['comment_id'];
+                                            $fypFragment = '#comment-' . (int)$fypNotif['comment_id'];
+                                        }
+                                        ?>
+                                        <a href="<?= $baseUrl ?? '' ?>fyp.php?<?= htmlspecialchars($fypTargetParams, ENT_QUOTES, 'UTF-8') . $fypFragment ?>" class="notif-item">
+                                            <div class="notif-icon">
+                                                <?php if ($fypNotif['notification_type'] === 'post_like'): ?>
+                                                    <i class="fas fa-heart" style="color: var(--error);"></i>
+                                                <?php elseif ($fypNotif['notification_type'] === 'comment_reply'): ?>
+                                                    <i class="fas fa-reply" style="color: #3498DB;"></i>
+                                                <?php else: ?>
+                                                    <i class="fas fa-comment" style="color: var(--primary);"></i>
+                                                <?php endif; ?>
+                                            </div>
+                                            <div class="notif-text">
+                                                <p><?= htmlspecialchars($fypNotif['message'], ENT_QUOTES, 'UTF-8') ?></p>
+                                                <small><?= date('M d, Y g:ia', strtotime($fypNotif['created_at'])) ?></small>
+                                            </div>
+                                            <span class="notif-unread-dot" aria-label="Unread"></span>
                                         </a>
                                     <?php endforeach; ?>
                                 <?php endif; ?>

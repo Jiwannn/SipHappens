@@ -7,6 +7,23 @@ $actionMsg = $_SESSION['orders_action_msg'] ?? '';
 $actionErr = $_SESSION['orders_action_err'] ?? '';
 unset($_SESSION['orders_action_msg'], $_SESSION['orders_action_err']);
 
+// Mark Admin/Owner order notification(s) read when arriving from header notification bell
+if (isset($_GET['read_notif'])) {
+    if ($_GET['read_notif'] === 'all') {
+        markAllUserNotificationsAsRead((int)$_SESSION['user_id']);
+        if ($actionMsg === '') {
+            $actionMsg = 'All notifications marked as read.';
+        }
+    } else {
+        $notifId = filter_var($_GET['read_notif'], FILTER_VALIDATE_INT);
+        if ($notifId && $notifId > 0) {
+            markAdminOrderNotificationsAsRead((int)$_SESSION['user_id'], (int)$notifId);
+        }
+    }
+}
+
+$highlightOrderId = filter_var($_GET['highlight'] ?? 0, FILTER_VALIDATE_INT);
+
 $filter = $_GET['status'] ?? 'all';
 $allowedFilters = ['all', 'pending', 'processing', 'delivered', 'cancelled'];
 if (!in_array($filter, $allowedFilters, true)) {
@@ -147,8 +164,13 @@ if ($filter === 'all') {
         <tr><td colspan="8" style="text-align:center;">No orders found.</td></tr>
     <?php endif; ?>
     <?php while ($o = $orders->fetch_assoc()): ?>
-        <tr>
-            <td><?= sanitize($o['order_number']) ?></td>
+        <tr id="order-<?= (int)$o['order_id'] ?>" class="<?= ($highlightOrderId && $highlightOrderId === (int)$o['order_id']) ? 'order-row-highlight' : '' ?>">
+            <td>
+                <?= sanitize($o['order_number']) ?>
+                <?php if (!empty($o['order_code'])): ?>
+                    <br><span class="admin-ref-badge"><?= sanitize($o['order_code']) ?></span>
+                <?php endif; ?>
+            </td>
             <td>
                 <?= sanitize($o['customer']) ?><br>
                 <small><?= sanitize($o['email']) ?></small><br>
